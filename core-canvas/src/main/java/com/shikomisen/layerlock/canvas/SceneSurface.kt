@@ -138,11 +138,12 @@ private fun BoxScope.VideoBandSurface(
     val context = LocalContext.current
     val density = LocalDensity.current
 
-    val player = remember(band.sourceUri) {
-        VideoPlayers.build(context).apply {
+    // Keyed on `muted` too: audio is decided when the player is built (see [VideoPlayers]), so a
+    // band changing it needs a new player rather than a volume tweak on the old one.
+    val player = remember(band.sourceUri, band.muted) {
+        VideoPlayers.build(context, withAudio = !band.muted).apply {
             setMediaItem(MediaItem.fromUri(band.sourceUri))
             repeatMode = if (band.loop) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
-            volume = if (band.muted) 0f else 1f
             prepare()
         }
     }

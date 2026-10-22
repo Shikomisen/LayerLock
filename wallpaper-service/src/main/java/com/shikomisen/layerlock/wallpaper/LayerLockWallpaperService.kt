@@ -224,15 +224,15 @@ class LayerLockWallpaperService : WallpaperService() {
             texture.setOnFrameAvailableListener { handler.post { drawFrame() } }
 
             val source = scene?.background?.sourceUri ?: return
-            player = VideoPlayers.build(this@LayerLockWallpaperService).apply {
+            // A wallpaper that makes noise is a bug, not a feature — and so is one that decodes audio
+            // nobody hears. Built without audio, so no decoder or AudioTrack exists for it at all.
+            player = VideoPlayers.build(this@LayerLockWallpaperService, withAudio = false).apply {
                 setMediaItem(MediaItem.fromUri(source))
                 repeatMode = if (scene?.background?.loop != false) {
                     Player.REPEAT_MODE_ONE
                 } else {
                     Player.REPEAT_MODE_OFF
                 }
-                // A wallpaper that makes noise is a bug, not a feature.
-                volume = 0f
                 setVideoSurface(Surface(texture))
                 addListener(object : Player.Listener {
                     override fun onVideoSizeChanged(size: VideoSize) {

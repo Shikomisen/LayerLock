@@ -205,3 +205,38 @@ wallpaper to the stock `ImageWallpaper`**, and it does not come back on its own.
 death — an OEM battery killer, a crash, a reinstall — presents to the user as "my video wallpaper
 turned into a static image". That is indistinguishable from OPEN-2 at a glance and worth ruling out
 with `dumpsys wallpaper | grep mWallpaperComponent` before debugging the renderer.
+
+---
+
+## OPEN-3 — Muted video still decodes audio and streams silence
+
+**Reported:** 2026-10-21
+**Severity:** Medium — nothing visible or audible, but it is continuous work for as long as a video
+scene is on screen, and heat is already a reported symptom (OPEN-1).
+**Status:** **Fixed 2026-10-21**, verified on device.
+
+### Symptom
+
+None the user can see or hear. Found on device while checking a reinstall: with a video wallpaper on
+the home screen, `dumpsys audio` showed the app holding a *started* `AudioTrack` (`USAGE_MEDIA`,
+44.1kHz stereo), `dumpsys media.audio_flinger` showed it writing silence (`-inf` level), and
+`dumpsys media.resource_manager` listed a software audio decoder next to the video one.
+
+### Root cause
+
+Every player muted itself with `volume = 0f` — the wallpaper unconditionally, and `SceneSurface` for
+any band with `muted = true`, which is the schema default and nothing in the UI changes. Volume only
+scales the output: ExoPlayer still selects the clip's audio track, decodes it, and keeps an
+`AudioTrack` running. On a wallpaper, that is the whole time the home screen is visible.
+
+### Fix
+
+`VideoPlayers.build` takes `withAudio` (default `false`) and, without it, disables
+`C.TRACK_TYPE_AUDIO` in the player's track selection parameters, so no audio renderer is enabled and
+no decoder or `AudioTrack` is ever created. The wallpaper builds without audio; `SceneSurface` asks
+for audio only for unmuted bands, and now keys its `remember` on `muted` too, since audio is fixed
+when the player is built.
+
+Verified on device (Nothing Phone 3, Android 17): after the update no `AudioPlaybackConfiguration`
+exists for the app's uid/pid, the only live codec is `c2.qti.avc.decoder`, and successive home-screen
+captures still hash differently (video advancing).
