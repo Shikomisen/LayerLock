@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -20,14 +21,21 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -35,11 +43,14 @@ import androidx.lifecycle.lifecycleScope
 import com.shikomisen.layerlock.canvas.SceneAssets
 import com.shikomisen.layerlock.canvas.SceneSurface
 import com.shikomisen.layerlock.canvas.WidgetDataSource
+import com.shikomisen.layerlock.data.AppSettings
 import com.shikomisen.layerlock.data.LayerLockGraph
 import com.shikomisen.layerlock.scene.ScenePresets
 import com.shikomisen.layerlock.scene.ScreenTarget
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.isActive
 
 /**
  * The custom lock-screen surface (§8 Phase 3).
@@ -101,6 +112,9 @@ class LockScreenActivity : ComponentActivity() {
      */
     private var unlocked by mutableStateOf(false)
 
+    /** Last touch on this window, for the always-on dimming in [HoldScreenWhileLocked]. */
+    private var lastInteraction by mutableLongStateOf(SystemClock.uptimeMillis())
+
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             when (intent.action) {
@@ -136,9 +150,12 @@ class LockScreenActivity : ComponentActivity() {
         val assets = SceneAssets(applicationContext, lifecycleScope).also { this.assets = it }
         val sceneFlow = LayerLockGraph.sceneRepository(this).activeScene(ScreenTarget.LOCK)
             .stateIn(lifecycleScope, SharingStarted.Eagerly, null)
+        val settingsFlow = LayerLockGraph.settingsRepository(this).settings
+            .stateIn(lifecycleScope, SharingStarted.Eagerly, AppSettings())
 
         setContent {
             val scene by sceneFlow.collectAsStateWithLifecycle()
+            val settings by settingsFlow.collectAsStateWithLifecycle()
             val widgets = remember { widgetDataSource.current() }
             val resolved = scene ?: remember { ScenePresets.blank("lock-placeholder", "LayerLock") }
 
@@ -146,6 +163,10 @@ class LockScreenActivity : ComponentActivity() {
             // detector is detached outright rather than kept around and filtered, so fabric contact
             // has nothing to accumulate against and cannot reach dismissScene().
             val covered by rememberScreenCovered()
+
+            val alwaysOn = settings.lockScreenAlwaysOn && !unlocked
+            val stillLocked by rememberStillLocked(enabled = alwaysOn)
+            HoldScreenWhileLocked(hold = alwaysOn && stillLocked && !covered)
 
             Box(
                 modifier = Modifier
@@ -181,6 +202,11 @@ class LockScreenActivity : ComponentActivity() {
         if (!keyguardManager.isKeyguardLocked) stayAfterUnlock()
     }
 
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        lastInteraction = SystemClock.uptimeMillis()
+    }
+
     override fun onDestroy() {
         runCatching { unregisterReceiver(screenReceiver) }
         assets?.release()
@@ -205,6 +231,9 @@ class LockScreenActivity : ComponentActivity() {
      * manager no longer reports it as occluding a keyguard that is not there, and the scene stays as
      * the Activity the keyguard's exit reveals instead of finishing underneath it — the moment SystemUI
      * kept logging "Keyguard exit without a corresponding app to show".
+     *
+     * Nothing holds the screen on from here ([HoldScreenWhileLocked] releases on [unlocked]), so an
+     * unlocked phone left alone times out on the system setting and Android locks it as usual.
      */
     private fun stayAfterUnlock() {
         if (unlocked) return
@@ -225,9 +254,52 @@ class LockScreenActivity : ComponentActivity() {
         finish()
     }
 
+    /**
+     * The optional always-on lock scene ([AppSettings.lockScreenAlwaysOn]).
+     *
+     * While [hold] is true the screen is kept on, and dims after [DIM_AFTER_MS] without a touch; video
+     * keeps playing while dimmed. The caller only holds while it is safe to: not once the device is
+     * unlocked or trusted — an unlocked phone must never sit on a table indefinitely, so releasing
+     * hands back to the system screen timeout, after which Android locks as usual — and not while the
+     * proximity sensor reads covered, so a pocket never keeps the screen on (OPEN-1).
+     */
+    @Composable
+    private fun HoldScreenWhileLocked(hold: Boolean) {
+        val view = LocalView.current
+        DisposableEffect(view, hold) {
+            view.keepScreenOn = hold
+            onDispose { view.keepScreenOn = false }
+        }
+
+        var dimmed by remember { mutableStateOf(false) }
+        LaunchedEffect(hold, lastInteraction) {
+            dimmed = false
+            if (hold) {
+                delay(DIM_AFTER_MS)
+                dimmed = true
+            }
+        }
+        DisposableEffect(dimmed) {
+            window.attributes = window.attributes.apply {
+                screenBrightness = if (dimmed) {
+                    DIM_BRIGHTNESS
+                } else {
+                    WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+                }
+            }
+            onDispose { }
+        }
+    }
+
     companion object {
 
         private const val EXTRA_PREVIEW = "com.shikomisen.layerlock.lockscreen.PREVIEW"
+
+        /** Always-on: how long without a touch before the held screen dims. */
+        private const val DIM_AFTER_MS = 30_000L
+
+        /** Always-on: window brightness while dimmed, on the 0–1 scale of `screenBrightness`. */
+        private const val DIM_BRIGHTNESS = 0.1f
 
         fun intent(context: Context): Intent =
             Intent(context, LockScreenActivity::class.java).addFlags(
@@ -238,6 +310,27 @@ class LockScreenActivity : ComponentActivity() {
         fun previewIntent(context: Context): Intent = intent(context).putExtra(EXTRA_PREVIEW, true)
     }
 }
+
+/**
+ * Whether the device still needs authentication to get in — false once face, fingerprint or Smart
+ * Lock has cleared it, even while the keyguard is still drawn, and always true on a device with no
+ * secure lock (there is nothing to protect, so the keyguard showing is what counts). Apps get no
+ * callback for that change, so it is polled, and only while [enabled].
+ */
+@Composable
+private fun rememberStillLocked(enabled: Boolean): State<Boolean> {
+    val context = LocalContext.current
+    return produceState(initialValue = true, enabled) {
+        if (!enabled) return@produceState
+        val keyguardManager = context.getSystemService(KeyguardManager::class.java)
+        while (isActive) {
+            value = !keyguardManager.isDeviceSecure || keyguardManager.isDeviceLocked
+            delay(STILL_LOCKED_POLL_MS)
+        }
+    }
+}
+
+private const val STILL_LOCKED_POLL_MS = 1_000L
 
 /**
  * How far up a single gesture has to travel, in pixels, before it counts as a deliberate unlock

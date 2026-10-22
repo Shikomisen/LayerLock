@@ -30,6 +30,9 @@ class SettingsRepository(private val store: DataStore<AppSettings>) {
     suspend fun setLockScreenEnabled(enabled: Boolean) =
         update { it.copy(lockScreenEnabled = enabled) }
 
+    suspend fun setLockScreenAlwaysOn(enabled: Boolean) =
+        update { it.copy(lockScreenAlwaysOn = enabled) }
+
     suspend fun setNotificationMirroring(enabled: Boolean) =
         update { it.copy(notificationMirroringEnabled = enabled) }
 

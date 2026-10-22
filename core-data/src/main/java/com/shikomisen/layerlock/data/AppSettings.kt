@@ -27,6 +27,15 @@ data class AppSettings(
     val notificationMirroringEnabled: Boolean = false,
     /** Whether the custom lock-screen surface should be shown when the device wakes. */
     val lockScreenEnabled: Boolean = false,
+    /**
+     * Keep the lock scene on screen while the device is still locked, dimming after 30 seconds
+     * without a touch, instead of timing out. Released once the device is unlocked or the proximity
+     * sensor is covered, so it never holds an unlocked phone or a pocketed one awake.
+     *
+     * Applies to every wake: Android does not tell apps whether the screen was woken by double-tap,
+     * the power button or a lift.
+     */
+    val lockScreenAlwaysOn: Boolean = false,
     val showLayerBounds: Boolean = true,
     /** Local cache of the Play Billing entitlement — never the source of truth. See [ProStatus]. */
     val cachedProEntitlement: Boolean = false,

@@ -196,6 +196,18 @@ fun SettingsScreen(
                     },
                 )
 
+                if (settings.lockScreenEnabled) {
+                    SettingToggle(
+                        title = "Keep lock scene on",
+                        description = "While your phone is locked, your scene stays on instead of " +
+                            "timing out, and dims after 30 seconds without a touch. Once you unlock, " +
+                            "or if it's in a pocket, the screen times out as normal. Uses more " +
+                            "battery.",
+                        checked = settings.lockScreenAlwaysOn,
+                        onChange = { scope.launch { settingsRepository.setLockScreenAlwaysOn(it) } },
+                    )
+                }
+
                 SettingToggle(
                     title = "Mirror notifications",
                     description = "Show a notification count and now-playing on your lock scene.",
