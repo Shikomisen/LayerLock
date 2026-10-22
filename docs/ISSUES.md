@@ -240,3 +240,143 @@ when the player is built.
 Verified on device (Nothing Phone 3, Android 17): after the update no `AudioPlaybackConfiguration`
 exists for the app's uid/pid, the only live codec is `c2.qti.avc.decoder`, and successive home-screen
 captures still hash differently (video advancing).
+
+---
+
+## OPEN-4 — After face unlock: no status bar, and recents / quick-switch stop working
+
+**Reported:** 2026-10-21 (began after the Nothing OS update to Android 17)
+**Severity:** High — breaks basic navigation across the whole phone, not just this app.
+**Status:** **Open — accepted, OS-side.** The stale-instance cause below is fixed, but the user
+reproduced the symptom again with that fix installed (2 of 4 face unlocks). The remaining trigger is
+in SystemUI — see *Second cause* at the end of this entry. Decision (2026-10-21): keep the occluding
+lock scene and face unlock as they are; the stuck state clears on the next lock/unlock. Not reported
+to Nothing.
+
+### Symptom
+
+Often after waking and face-unlocking: the status bar (time, icons) is missing; apps still open, but
+swipe-up-and-hold goes straight home instead of showing recents, and swiping along the gesture bar
+does not switch apps. Locking and waking again sometimes takes a few tries to recover.
+
+### Root cause
+
+`LockScreenActivity` relied on `noHistory` to be recreated on every wake. `noHistory` only finishes
+an Activity the user *navigates away from*; a stop caused by the screen going to sleep is not that,
+so the instance survives as the top task. The `events` log from a face-unlock wake shows the rest:
+
+```
+21:51:24.535 wm_stop_activity      LockScreenActivity            (screen off — stopped, not finished)
+21:51:24.937 wm_set_keyguard_shown [0,…]                         (face unlock: keyguard gone)
+21:51:24.954 wm_set_keyguard_occluded [1,…]                      (reported as occluding anyway)
+21:51:25.061 wm_resume_activity    LockScreenActivity            (resumed over the unlocked device)
+```
+
+A full-screen (`Theme.Material.NoActionBar.Fullscreen`) `showWhenLocked` window over an unlocked
+device hides the status bar, and SystemUI treats it as occluding the keyguard — the state in which
+the launcher routes swipe-up to its locked-mode handler (home only, no recents or quick-switch). On
+the same device a stale instance was seen sitting stopped behind the unlocked phone for 12 minutes,
+and was even recreated by the window manager after an app update. The service's own start can also
+race a fast face unlock and land the Activity after the keyguard is already gone.
+
+### Fix
+
+`LockScreenActivity` now finishes itself on `ACTION_SCREEN_OFF`, on `ACTION_USER_PRESENT` (unlocked by
+any route), and in `onStart` if `isKeyguardLocked` is already false. `LockScreenService` is unchanged;
+it already creates a fresh instance on every wake that finds the keyguard locked.
+
+Verified on device: across sleep/wake cycles each screen-off logs `wm_finish_activity … app-request`
+followed by `wm_set_keyguard_occluded [0,…]`, and each wake creates a new instance over the locked
+keyguard.
+
+### Second cause — SystemUI never leaves the `occluded` scene (not fixable in-app)
+
+Captured in the broken state with the fix above installed. No `LockScreenActivity` was alive, and the
+window manager reported `KeyguardShowing=false Occluded=false` — but SystemUI disagreed:
+
+```
+SceneFramework currentScene=occluded
+KeyguardViewMediator mShowing=true mHiding=true mHideAnimationRun=true
+KeyguardStateController notifyKeyguardState showing=false occluded=true
+```
+
+Sequence on the stuck unlock (22:05:31–33):
+
+```
+31.793 SceneFramework  Scene transition idle on: occluded          (lock scene up — expected)
+32.227 KeyguardViewMediator  keyguardDone → handleHide
+32.227 DeviceUnlockedInteractor  unlocking due to "FaceWithBypassOrUnlockIntent"
+32.228 SceneFramework  back stack: [gone], reason: unlocked on other scene
+33.360 KeyguardService setOccluded(false)   … repeated to 40.176, scene never changes
+```
+
+Face unlock completing *while a `showWhenLocked` Activity occludes the keyguard* leaves the new
+scene-container SystemUI (Nothing OS on Android 17) waiting on an exit animation that never runs; it
+ignores every later `setOccluded(false)` and stays in `occluded` until the device next sleeps. Two of
+four face unlocks in the same session hit it, so it is a race inside SystemUI. Nothing the
+Activity does after the unlock can reach that state — the only lever is not occluding the keyguard
+at the moment it unlocks.
+
+### Fix for the second cause (2026-10-21) — built, not yet tested on device
+
+The unlock swipe no longer calls `requestDismissKeyguard`. `LockScreenActivity.revealSystemLockScreen`
+just finishes, revealing the system lock screen, which then does all of the unlocking with nothing in
+front of it. Without a pending dismiss request this window also never registers an unlock intent of
+its own, so with face-unlock bypass off a face recognised behind it authenticates but does not
+dismiss the keyguard while it is occluded. Chosen by the user over moving the lock scene into the
+lock-screen wallpaper, to keep LayerLock's own clock and widgets.
+
+Accepted cost: after face recognition, opening the phone takes LayerLock's swipe plus the system
+lock screen's own swipe.
+
+Still exposed: face-unlock **bypass** ("skip lock screen") dismisses on recognition alone, so with it
+on, an unlock can still complete behind the lock scene. It was off on the test device.
+
+To test on device:
+
+- Wake, let face recognise, swipe up on the lock scene → system lock screen shows → swipe → home with
+  status bar, recents and quick-switch working. Repeat ~10 times; check SystemUI's `currentScene`
+  reaches `gone` each time.
+- Same, swiping before face has recognised (system lock screen should still unlock by face).
+- Fingerprint and PIN paths from the revealed system lock screen.
+
+**Tested 2026-10-21 — does not prevent it.** Face unlock still fires while the lock scene occludes
+the keyguard, whatever the bypass setting and with no dismiss request from the app (4/4 attempts,
+~15ms from match to `keyguardGoingAway`). A follow-up build that keeps the scene up after the unlock
+(`stayAfterUnlock`, dropping `showWhenLocked`) got stuck again on the first try:
+
+```
+23:00:20.621 FaceManager  onAuthenticationSucceeded
+23:00:20.636 WindowManagerShell  start keyguard going-away transition {t=TO_BACK r=[] c=[]}
+23:00:20.639 KeyguardService  Finish IRemoteAnimationRunner.
+23:00:20.664 KeyguardViewMediator  Keyguard exit without a corresponding app to show.
+             → SceneFramework currentScene=occluded until the next sleep
+```
+
+The whole failure happens inside SystemUI within ~40ms of the face match, with no app code in
+between. Conclusion: **any** Activity occluding the keyguard when face unlock completes can trigger
+it on this OS build; no lifecycle handling inside an occluding Activity avoids it.
+
+**Exact trigger — timing, not app behaviour.** Across all eight face unlocks captured on 2026-10-21
+with the lock scene up, the outcome is decided by where SystemUI's `lockscreen → occluded` scene
+transition (~0.7s, starting ~0.3s after wake) is when the face matches:
+
+| Face match vs. occlusion | Runs | SystemUI |
+|---|---|---|
+| During the transition (0.3–0.5s after the scene appears) | 22:04:58, 22:05:24, 22:48:59, 22:49:11, 22:50:16 | scene → `gone` directly |
+| After `Scene transition idle on: occluded` (1.1–1.5s) | 22:05:04, 22:05:32, 23:00:20 | `back stack: [gone], reason: unlocked on other scene`, then stuck |
+
+In the stuck runs the later unocclusion signals are identical to the working ones
+(`OccludedFromWm(isOccluded=false)`, `ShowWhenLockedActivityInfoModel isOnTop=true → false`,
+`occlusionState NONE`), yet the scene never leaves `occluded` until the next sleep. What the app does
+after the unlock — finish within 12ms, or stay up — makes no difference.
+
+Ruled out as workarounds: having the scene already on top at wake (face auth still ran on the
+21:51:12 and 21:51:18 wakes, where a stale instance was already occluding); Nothing OS has no setting
+to stop face auth starting on wake (`face_unlock_*` keys are only dismiss/attention/mask). Fingerprint
+also keeps listening while occluded (`KeyguardFingerprintListenModel listening=true occluded=true`),
+but only fires on a deliberate press, unlike face.
+
+Side note from the same session: the screen not timing out after the unlock was the device's
+"Stay awake while charging" developer option (`mStayOn=true`) with the test cable attached, not the
+app — `Wake Locks: size=0`, `mHoldScreenWindow=null`, and the system dimmed on schedule.

@@ -136,7 +136,7 @@ fun SettingsScreen(
                     },
                 )
                 AssistChip(
-                    onClick = { context.startActivity(LockScreenActivity.intent(context)) },
+                    onClick = { context.startActivity(LockScreenActivity.previewIntent(context)) },
                     label = { Text("Preview lock screen") },
                 )
             }
