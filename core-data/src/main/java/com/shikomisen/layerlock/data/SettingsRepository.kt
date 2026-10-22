@@ -33,6 +33,24 @@ class SettingsRepository(private val store: DataStore<AppSettings>) {
     suspend fun setLockScreenAlwaysOn(enabled: Boolean) =
         update { it.copy(lockScreenAlwaysOn = enabled) }
 
+    suspend fun setPanelCollapsed(layerId: String, collapsed: Boolean) = update { settings ->
+        settings.copy(
+            collapsedPanels = if (collapsed) settings.collapsedPanels + layerId else settings.collapsedPanels - layerId,
+        )
+    }
+
+    /** Drops the entry once it is back to the defaults, so the map only holds real choices. */
+    suspend fun setNotificationApp(packageName: String, transform: (NotificationAppPref) -> NotificationAppPref) =
+        update { settings ->
+            val updated = transform(settings.notificationApp(packageName))
+            val apps = if (updated == NotificationAppPref()) {
+                settings.notificationApps - packageName
+            } else {
+                settings.notificationApps + (packageName to updated)
+            }
+            settings.copy(notificationApps = apps)
+        }
+
     suspend fun setNotificationMirroring(enabled: Boolean) =
         update { it.copy(notificationMirroringEnabled = enabled) }
 

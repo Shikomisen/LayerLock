@@ -33,6 +33,14 @@ enum class AddLayerChoice(
     VIDEO("Video", "A looping clip that sits above the background", requiresPro = true),
     GIF("GIF", "An animated GIF layer", requiresPro = true),
     CUTOUT("Cutout", "Cut a person out of a photo for a depth effect", requiresPro = true),
+    NOTIFICATIONS(
+        "Notification list",
+        "Your notifications, live — priority apps on the left. Lock screen only.",
+    ),
+    NOW_PLAYING(
+        "Now playing",
+        "Artwork, a live progress bar and controls for what's playing. Lock screen only.",
+    ),
 }
 
 /**
@@ -76,7 +84,9 @@ fun AddLayerSheet(
             modifier = Modifier.horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            WidgetKind.entries.forEach { kind ->
+            // The notification count is superseded by the Notification list layer; scenes that
+            // already have one keep it, but it is no longer offered.
+            WidgetKind.entries.filter { it != WidgetKind.NOTIFICATIONS }.forEach { kind ->
                 AssistChip(
                     onClick = { onAddWidget(kind) },
                     label = { Text(WidgetText.label(kind)) },

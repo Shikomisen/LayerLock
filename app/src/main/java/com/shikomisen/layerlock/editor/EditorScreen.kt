@@ -72,6 +72,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.shikomisen.layerlock.data.pro.ProFeature
+import com.shikomisen.layerlock.scene.ScreenTarget
 import com.shikomisen.layerlock.wallpaper.LayerLockWallpaperService
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -386,6 +387,7 @@ fun EditorScreen(
 
                     1 -> InspectorPanel(
                         layer = state.selectedLayer,
+                        sceneTarget = scene?.target ?: ScreenTarget.LOCK,
                         isPro = state.isPro,
                         onOpacity = { opacity ->
                             state.selectedLayerId?.let { viewModel.setLayerOpacity(it, opacity) }
@@ -409,6 +411,9 @@ fun EditorScreen(
                         },
                         onGenerateCutout = {
                             state.selectedLayerId?.let { viewModel.generateCutout(it) }
+                        },
+                        onPanel = { transform ->
+                            state.selectedLayerId?.let { viewModel.updatePanel(it, transform) }
                         },
                         onBringToFront = viewModel::bringSelectedToFront,
                         onSendToBack = viewModel::sendSelectedToBack,
@@ -476,6 +481,8 @@ fun EditorScreen(
                         AddLayerChoice.VIDEO -> launchPick(PickTarget.LAYER_VIDEO)
                         AddLayerChoice.GIF -> launchPick(PickTarget.LAYER_GIF)
                         AddLayerChoice.CUTOUT -> launchPick(PickTarget.LAYER_CUTOUT)
+                        AddLayerChoice.NOTIFICATIONS -> viewModel.addNotificationList()
+                        AddLayerChoice.NOW_PLAYING -> viewModel.addNowPlaying()
                     }
                 },
                 onAddWidget = { kind ->

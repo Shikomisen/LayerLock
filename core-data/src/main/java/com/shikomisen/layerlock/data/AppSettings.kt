@@ -36,6 +36,17 @@ data class AppSettings(
      * the power button or a lift.
      */
     val lockScreenAlwaysOn: Boolean = false,
+    /**
+     * Per-app choices for the notification list layer, keyed by package name. An app with no entry
+     * uses [NotificationAppPref]'s defaults: shown, and not priority — the user picks every
+     * priority app themselves.
+     */
+    val notificationApps: Map<String, NotificationAppPref> = emptyMap(),
+    /**
+     * Ids of the lock scene's panel layers the user has closed with their hide button, so a lock
+     * screen cleared to be admired stays cleared across wakes until they open it again.
+     */
+    val collapsedPanels: Set<String> = emptySet(),
     val showLayerBounds: Boolean = true,
     /** Local cache of the Play Billing entitlement — never the source of truth. See [ProStatus]. */
     val cachedProEntitlement: Boolean = false,
@@ -46,4 +57,16 @@ data class AppSettings(
      * build that somehow inherited this datastore file still ignores it.
      */
     val debugForceProEntitlement: Boolean = false,
+) {
+    fun notificationApp(packageName: String): NotificationAppPref =
+        notificationApps[packageName] ?: NotificationAppPref()
+}
+
+/** How one app's notifications appear on the lock scene's notification list. */
+@Serializable
+data class NotificationAppPref(
+    /** Off keeps the app's notifications off the lock scene entirely. */
+    val show: Boolean = true,
+    /** Priority notifications are listed in the left-hand column. */
+    val priority: Boolean = false,
 )

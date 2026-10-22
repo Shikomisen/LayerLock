@@ -112,4 +112,6 @@ internal fun Layer.withId(id: String): Layer = when (this) {
     is GifLayer -> copy(id = id)
     is CutoutLayer -> copy(id = id)
     is WidgetLayer -> copy(id = id)
+    is NotificationListLayer -> copy(id = id)
+    is NowPlayingLayer -> copy(id = id)
 }

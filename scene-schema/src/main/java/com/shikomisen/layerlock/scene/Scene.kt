@@ -345,3 +345,72 @@ data class WidgetLayer(
     override val displayName: String
         get() = widgetKind.name.lowercase().replaceFirstChar { it.uppercase() }.replace('_', ' ')
 }
+
+/**
+ * The lock screen's notifications, live: a priority column on the left and everything else on the
+ * right.
+ *
+ * Unlike text layers, a panel has a box of its own — [width] × [height] canvas px at scale 1 — and
+ * renderers lay content out *inside* that box. The edge handles still write [Transform.stretchX] /
+ * [Transform.stretchY] like they do for every layer, but for a panel the stretch grows the box and the
+ * rows reflow into it; the text is never distorted. [Transform.scale] scales everything uniformly.
+ */
+@Serializable
+@SerialName("notification_list")
+data class NotificationListLayer(
+    override val id: String,
+    override val z: Int = 0,
+    override val transform: Transform,
+    override val gridSnapped: Boolean = false,
+    override val opacity: Float = 1f,
+    override val visible: Boolean = true,
+    val width: Float = 960f,
+    val height: Float = 1000f,
+    val style: TextStyleSpec = TextStyleSpec(fontSize = 32f, align = TextAlign.LEFT),
+    val cardColor: String = "#66000000",
+    /**
+     * Notifications newer than this many minutes are listed one by one, newest first; older ones
+     * collapse into a single row per app, apps ordered by their most recent notification.
+     */
+    val recentMinutes: Int = 60,
+) : Layer {
+    override val displayName: String get() = "Notifications"
+}
+
+/**
+ * The media the user is listening to: artwork, title and artist, a live progress bar and transport
+ * controls. A panel like [NotificationListLayer], and drawn only while something is playing or
+ * paused — it disappears entirely when there is no media session.
+ */
+@Serializable
+@SerialName("now_playing")
+data class NowPlayingLayer(
+    override val id: String,
+    override val z: Int = 0,
+    override val transform: Transform,
+    override val gridSnapped: Boolean = false,
+    override val opacity: Float = 1f,
+    override val visible: Boolean = true,
+    val width: Float = 960f,
+    val height: Float = 300f,
+    val style: TextStyleSpec = TextStyleSpec(fontSize = 38f, align = TextAlign.LEFT),
+    val cardColor: String = "#66000000",
+    /** Progress bar and buttons. */
+    val accentColor: String = "#FFFFFFFF",
+    val showArt: Boolean = true,
+) : Layer {
+    override val displayName: String get() = "Now playing"
+}
+
+/** Layers that lay their content out inside a box of their own rather than being drawn and scaled. */
+val Layer.isPanel: Boolean get() = this is NotificationListLayer || this is NowPlayingLayer
+
+/**
+ * Layers drawn only on the custom lock screen: never on the home-screen wallpaper, home-screen
+ * widgets or exports.
+ *
+ * They exist to be touched — open, clear, play, seek — and the home screen gives a wallpaper no way to
+ * be touched reliably: the launcher keeps every swipe for paging and passes on, at most, the odd tap
+ * on empty space. They also show personal data, which has no business being baked into an export.
+ */
+val Layer.isLockScreenOnly: Boolean get() = isPanel

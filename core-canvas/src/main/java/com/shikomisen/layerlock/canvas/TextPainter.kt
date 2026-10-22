@@ -87,4 +87,51 @@ object TextPainter {
             baseline += lineHeight
         }
     }
+
+    /**
+     * Like [draw], except that the first character of the first line is an icon slot: [drawIcon]
+     * paints into the space that character takes up, and the character itself is not drawn.
+     *
+     * Layout is identical to [draw] with the placeholder in place, so a layer measured with it (see
+     * `LayerGeometry.widgetText`) is exactly the size of what is drawn here, and nothing shifts.
+     */
+    fun drawWithLeadingIcon(
+        canvas: Canvas,
+        text: String,
+        style: TextStyleSpec,
+        opacity: Float,
+        drawIcon: (canvas: Canvas, left: Float, advance: Float, baseline: Float, paint: Paint) -> Unit,
+    ) {
+        val lines = linesOf(text, style)
+        if (lines.isEmpty()) return
+
+        val p = configure(style, opacity)
+        val lineHeight = lineHeight(style)
+        val totalHeight = lineHeight * lines.size
+        val metrics = p.fontMetrics
+        val widest = lines.maxOfOrNull { p.measureText(it) } ?: 0f
+        var baseline = -totalHeight / 2f +
+            (lineHeight - (metrics.descent - metrics.ascent)) / 2f -
+            metrics.ascent
+
+        // Each line is drawn from its left edge, so the icon and the text after it can be placed
+        // separately; this reproduces where [draw]'s aligned drawText would have put the line.
+        p.textAlign = Paint.Align.LEFT
+        lines.forEachIndexed { index, line ->
+            val width = p.measureText(line)
+            val left = when (style.align) {
+                TextAlign.LEFT -> -widest / 2f
+                TextAlign.CENTER -> -width / 2f
+                TextAlign.RIGHT -> widest / 2f - width
+            }
+            if (index == 0 && line.isNotEmpty()) {
+                val advance = p.measureText(line, 0, 1)
+                drawIcon(canvas, left, advance, baseline, p)
+                canvas.drawText(line, 1, line.length, left + advance, baseline, p)
+            } else {
+                canvas.drawText(line, left, baseline, p)
+            }
+            baseline += lineHeight
+        }
+    }
 }

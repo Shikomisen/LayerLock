@@ -36,6 +36,7 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.shikomisen.layerlock.scene.ClockLayer
 import com.shikomisen.layerlock.scene.GifLayer
+import com.shikomisen.layerlock.scene.NowPlayingLayer
 import com.shikomisen.layerlock.scene.Scene
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -56,7 +57,8 @@ fun SceneSurface(
     editor: SceneCanvasRenderer.EditorOverlay? = null,
     playVideo: Boolean = true,
     watermark: Boolean = false,
-    timeMillis: Long = rememberSceneTime(scene).value,
+    panels: PanelInteraction = PanelInteraction(),
+    timeMillis: Long = rememberSceneTime(scene, mediaPlaying = widgets.media?.isPlaying == true).value,
 ) {
     val renderer = remember { SceneCanvasRenderer() }
     // A paused host draws poster frames instead of holding live players — see [RenderBand.posterOnly].
@@ -96,6 +98,7 @@ fun SceneSurface(
                             skipBackground = !band.drawsBackground,
                             watermark = watermark && index == bands.lastIndex,
                             editor = editor,
+                            panels = panels,
                         ),
                     )
                 }
@@ -216,17 +219,22 @@ private fun BoxScope.VideoBandSurface(
  * A scene with animated content needs every frame; a scene whose only moving part is a clock showing
  * minutes needs one repaint a minute. Getting this wrong is the difference between a wallpaper that
  * costs nothing and the battery complaints §12 warns about.
+ *
+ * A now-playing panel needs a repaint a second, but only while [mediaPlaying] — a paused track's bar
+ * does not move, so neither does the scene.
  */
 @Composable
-fun rememberSceneTime(scene: Scene, enabled: Boolean = true): State<Long> {
+fun rememberSceneTime(scene: Scene, enabled: Boolean = true, mediaPlaying: Boolean = false): State<Long> {
     val needsEveryFrame = remember(scene) { scene.layers.any { it is GifLayer } }
+    val hasPlayer = remember(scene) { scene.layers.any { it is NowPlayingLayer && it.visible } }
+    val needsSeconds = hasPlayer && mediaPlaying
     val clockPattern = remember(scene) {
         scene.layers.filterIsInstance<ClockLayer>()
             .minByOrNull { if (it.pattern.contains('s')) 0 else 1 }
             ?.pattern
     }
 
-    return produceState(System.currentTimeMillis(), scene, enabled, needsEveryFrame) {
+    return produceState(System.currentTimeMillis(), scene, enabled, needsEveryFrame, needsSeconds) {
         if (!enabled) return@produceState
         if (needsEveryFrame) {
             while (isActive) {
@@ -236,7 +244,10 @@ fun rememberSceneTime(scene: Scene, enabled: Boolean = true): State<Long> {
             while (isActive) {
                 val now = System.currentTimeMillis()
                 value = now
-                delay(clockPattern?.let { ClockFormatter.millisUntilNextChange(it, now) } ?: 60_000L)
+                val untilClock = clockPattern?.let { ClockFormatter.millisUntilNextChange(it, now) } ?: 60_000L
+                // On the second boundary, so the elapsed time ticks over in step with the bar.
+                val untilSecond = if (needsSeconds) 1_000L - now % 1_000L else Long.MAX_VALUE
+                delay(minOf(untilClock, untilSecond))
             }
         }
     }

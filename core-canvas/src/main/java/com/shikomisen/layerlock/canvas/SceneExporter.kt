@@ -55,6 +55,8 @@ class SceneExporter(private val context: Context) {
                 watermark = watermark,
                 // No editor chrome, and nothing is drawn externally — this is the whole scene.
                 editor = null,
+                // Live notifications and media have no place frozen into an image someone shares.
+                lockScreenLayers = false,
             ),
         )
         bitmap

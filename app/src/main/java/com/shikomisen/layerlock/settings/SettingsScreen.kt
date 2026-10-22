@@ -57,6 +57,7 @@ import kotlin.math.roundToInt
 fun SettingsScreen(
     onBack: () -> Unit,
     onShowPaywall: () -> Unit,
+    onOpenNotificationApps: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -210,7 +211,8 @@ fun SettingsScreen(
 
                 SettingToggle(
                     title = "Mirror notifications",
-                    description = "Show a notification count and now-playing on your lock scene.",
+                    description = "Show your notifications and what's playing on your lock scene — " +
+                        "only what Android itself would show on the lock screen.",
                     checked = settings.notificationMirroringEnabled &&
                         NotificationMirror.isListenerEnabled(context),
                     onChange = { enabled ->
@@ -221,6 +223,13 @@ fun SettingsScreen(
                         }
                     },
                 )
+
+                if (settings.notificationMirroringEnabled) {
+                    AssistChip(
+                        onClick = onOpenNotificationApps,
+                        label = { Text("Choose apps and priority") },
+                    )
+                }
             }
 
             SettingsSection("Pro") {

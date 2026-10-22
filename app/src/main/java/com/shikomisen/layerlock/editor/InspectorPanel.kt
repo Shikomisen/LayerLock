@@ -39,11 +39,15 @@ import com.shikomisen.layerlock.scene.ColorSpec
 import com.shikomisen.layerlock.scene.CutoutLayer
 import com.shikomisen.layerlock.scene.DateLayer
 import com.shikomisen.layerlock.scene.Layer
+import com.shikomisen.layerlock.scene.NotificationListLayer
+import com.shikomisen.layerlock.scene.NowPlayingLayer
+import com.shikomisen.layerlock.scene.ScreenTarget
 import com.shikomisen.layerlock.scene.TextAlign
 import com.shikomisen.layerlock.scene.TextLayer
 import com.shikomisen.layerlock.scene.TextStyleSpec
 import com.shikomisen.layerlock.scene.WidgetKind
 import com.shikomisen.layerlock.scene.WidgetLayer
+import com.shikomisen.layerlock.scene.isLockScreenOnly
 import kotlin.math.roundToInt
 
 /** Colours offered as one-tap swatches. Hex entry covers everything else. */
@@ -51,6 +55,21 @@ private val SWATCHES = listOf(
     "#FFFFFFFF", "#FF000000", "#FFEDEDED", "#FF9AA0A6",
     "#FFFFD166", "#FFEF476F", "#FF06D6A0", "#FF118AB2",
     "#FFB388FF", "#FFFF8A65", "#FF80DEEA", "#FF000000",
+)
+
+/** Panel backgrounds: see-through first, since they sit over the scene's own artwork. */
+private val CARD_SWATCHES = listOf(
+    "#00000000", "#33000000", "#66000000", "#99000000", "#CC000000",
+    "#33FFFFFF", "#66FFFFFF", "#CC1C1C1E",
+)
+
+/** The notification list's "list individually" window, in minutes. */
+private val RECENT_WINDOWS = listOf(
+    15 to "15 min",
+    60 to "1 hour",
+    180 to "3 hours",
+    720 to "12 hours",
+    1440 to "Today",
 )
 
 /**
@@ -62,6 +81,7 @@ private val SWATCHES = listOf(
 @Composable
 fun InspectorPanel(
     layer: Layer?,
+    sceneTarget: ScreenTarget,
     isPro: Boolean,
     onOpacity: (Float) -> Unit,
     onNudge: (Float, Float) -> Unit,
@@ -74,6 +94,7 @@ fun InspectorPanel(
     onPattern: (String) -> Unit,
     onWidgetKind: (WidgetKind) -> Unit,
     onGenerateCutout: () -> Unit,
+    onPanel: ((Layer) -> Layer) -> Unit,
     onBringToFront: () -> Unit,
     onSendToBack: () -> Unit,
     modifier: Modifier = Modifier,
@@ -90,6 +111,8 @@ fun InspectorPanel(
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         Text(layer.displayName, style = MaterialTheme.typography.titleMedium)
+
+        if (layer.isLockScreenOnly) LockScreenOnlyNotice(sceneTarget)
 
         Section("Position") {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -183,7 +206,10 @@ fun InspectorPanel(
             is WidgetLayer -> {
                 Section("Widget") {
                     ChipRow(
-                        options = WidgetKind.entries.map { it to it.name.lowercase().replace('_', ' ') },
+                        options = WidgetKind.entries
+                            // Superseded by the Notification list layer; kept only where already in use.
+                            .filter { it != WidgetKind.NOTIFICATIONS || it == layer.widgetKind }
+                            .map { it to it.name.lowercase().replace('_', ' ') },
                         selected = layer.widgetKind,
                         onSelect = onWidgetKind,
                     )
@@ -209,7 +235,83 @@ fun InspectorPanel(
                 }
             }
 
+            is NotificationListLayer -> {
+                Section("List one by one for the last") {
+                    ChipRow(
+                        options = RECENT_WINDOWS,
+                        selected = layer.recentMinutes,
+                        onSelect = { minutes ->
+                            onPanel { (it as NotificationListLayer).copy(recentMinutes = minutes) }
+                        },
+                    )
+                    Text(
+                        "Older notifications collapse into one row per app. Choose which apps " +
+                            "appear, and which are priority, in Settings → Lock scene notifications.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Section("Card") {
+                    ColourSwatches(layer.cardColor, CARD_SWATCHES) { colour ->
+                        onPanel { (it as NotificationListLayer).copy(cardColor = colour) }
+                    }
+                }
+                TypographyControls(layer.style, isPro, onStyle)
+            }
+
+            is NowPlayingLayer -> {
+                Section("Player") {
+                    ToggleRow("Show artwork", layer.showArt) { show ->
+                        onPanel { (it as NowPlayingLayer).copy(showArt = show) }
+                    }
+                    Text("Bar and buttons", style = MaterialTheme.typography.labelMedium)
+                    ColourSwatches(layer.accentColor) { colour ->
+                        onPanel { (it as NowPlayingLayer).copy(accentColor = colour) }
+                    }
+                    Text("Card", style = MaterialTheme.typography.labelMedium)
+                    ColourSwatches(layer.cardColor, CARD_SWATCHES) { colour ->
+                        onPanel { (it as NowPlayingLayer).copy(cardColor = colour) }
+                    }
+                }
+                TypographyControls(layer.style, isPro, onStyle)
+            }
+
             else -> Unit
+        }
+    }
+}
+
+/**
+ * Says up front that a layer will not appear on the home screen — and, if this scene is a home
+ * scene, that it will not appear at all.
+ */
+@Composable
+private fun LockScreenOnlyNotice(sceneTarget: ScreenTarget) {
+    Card(
+        shape = RoundedCornerShape(14.dp),
+        colors = androidx.compose.material3.CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+        ),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text("Lock screen only", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+            Text(
+                if (sceneTarget == ScreenTarget.HOME) {
+                    "This scene is set for the home screen, so this layer won't show anywhere. " +
+                        "Use it in a lock scene."
+                } else {
+                    "Shown and touchable on your LayerLock lock screen. It isn't drawn on your home " +
+                        "screen wallpaper, home-screen widgets or exports — the home screen can't " +
+                        "pass touches through to it."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+            )
         }
     }
 }
@@ -295,12 +397,12 @@ private fun TypographyControls(
 }
 
 @Composable
-fun ColourSwatches(selected: String, onSelect: (String) -> Unit) {
+fun ColourSwatches(selected: String, options: List<String> = SWATCHES, onSelect: (String) -> Unit) {
     Row(
         modifier = Modifier.horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        SWATCHES.distinct().forEach { hex ->
+        options.distinct().forEach { hex ->
             val isSelected = ColorSpec.parse(selected) == ColorSpec.parse(hex)
             ColourSwatch(
                 colour = Color(ColorSpec.parse(hex)),

@@ -41,6 +41,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.shikomisen.layerlock.scene.Layer
 import com.shikomisen.layerlock.scene.Scene
+import com.shikomisen.layerlock.scene.isLockScreenOnly
 import kotlin.math.roundToInt
 
 /**
@@ -209,6 +210,13 @@ private fun LayerRow(
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                if (layer.isLockScreenOnly) {
+                    Text(
+                        text = "Lock screen only",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
             }
 
             IconButton(onClick = onMoveUp, enabled = index > 0) {

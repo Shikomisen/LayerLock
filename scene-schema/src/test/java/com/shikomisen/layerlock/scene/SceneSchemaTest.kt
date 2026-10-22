@@ -83,6 +83,52 @@ class SceneSchemaTest {
     }
 
     @Test
+    fun `panel layers round trip with their box and options`() {
+        val original = ScenePresets.stacked("scene-1").let { scene ->
+            scene.copy(
+                layers = scene.layers + listOf(
+                    NotificationListLayer(
+                        id = "notifications",
+                        z = 30,
+                        transform = Transform(x = 540f, y = 1600f, stretchY = 1.4f),
+                        width = 900f,
+                        height = 800f,
+                        recentMinutes = 15,
+                    ),
+                    NowPlayingLayer(
+                        id = "player",
+                        z = 31,
+                        transform = Transform(x = 540f, y = 2100f, scale = 0.8f),
+                        accentColor = "#FF06D6A0",
+                        showArt = false,
+                    ),
+                ),
+            )
+        }
+        val json = SceneJson.encode(original)
+        val restored = SceneJson.decode(json)
+
+        assertEquals(original, restored)
+        assertTrue("\"type\":\"notification_list\"" in json.replace(" ", ""))
+        assertTrue("\"type\":\"now_playing\"" in json.replace(" ", ""))
+        assertTrue(restored.layers.single { it.id == "player" }.isPanel)
+    }
+
+    @Test
+    fun `panel layers read from minimal JSON take their defaults`() {
+        val json = specJson.replace(
+            "\"layers\": [",
+            "\"layers\": [ { \"id\": \"n\", \"type\": \"notification_list\", " +
+                "\"transform\": { \"x\": 540, \"y\": 1500 } },",
+        )
+        val list = SceneJson.decode(json).layers.filterIsInstance<NotificationListLayer>().single()
+
+        assertEquals(960f, list.width, 0.001f)
+        assertEquals(60, list.recentMinutes)
+        assertEquals(TextAlign.LEFT, list.style.align)
+    }
+
+    @Test
     fun `unknown keys from a newer build are ignored rather than failing the import`() {
         val withFutureField = specJson.replace(
             "\"name\": \"Sunset Lock\",",

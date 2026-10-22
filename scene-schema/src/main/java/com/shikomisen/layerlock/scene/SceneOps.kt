@@ -181,6 +181,8 @@ fun Layer.withZ(z: Int): Layer = when (this) {
     is GifLayer -> copy(z = z)
     is CutoutLayer -> copy(z = z)
     is WidgetLayer -> copy(z = z)
+    is NotificationListLayer -> copy(z = z)
+    is NowPlayingLayer -> copy(z = z)
 }
 
 fun Layer.withTransform(transform: Transform): Layer = when (this) {
@@ -192,6 +194,8 @@ fun Layer.withTransform(transform: Transform): Layer = when (this) {
     is GifLayer -> copy(transform = transform)
     is CutoutLayer -> copy(transform = transform)
     is WidgetLayer -> copy(transform = transform)
+    is NotificationListLayer -> copy(transform = transform)
+    is NowPlayingLayer -> copy(transform = transform)
 }
 
 fun Layer.withGridSnapped(gridSnapped: Boolean): Layer = when (this) {
@@ -203,6 +207,8 @@ fun Layer.withGridSnapped(gridSnapped: Boolean): Layer = when (this) {
     is GifLayer -> copy(gridSnapped = gridSnapped)
     is CutoutLayer -> copy(gridSnapped = gridSnapped)
     is WidgetLayer -> copy(gridSnapped = gridSnapped)
+    is NotificationListLayer -> copy(gridSnapped = gridSnapped)
+    is NowPlayingLayer -> copy(gridSnapped = gridSnapped)
 }
 
 fun Layer.withVisible(visible: Boolean): Layer = when (this) {
@@ -214,6 +220,8 @@ fun Layer.withVisible(visible: Boolean): Layer = when (this) {
     is GifLayer -> copy(visible = visible)
     is CutoutLayer -> copy(visible = visible)
     is WidgetLayer -> copy(visible = visible)
+    is NotificationListLayer -> copy(visible = visible)
+    is NowPlayingLayer -> copy(visible = visible)
 }
 
 fun Layer.withOpacity(opacity: Float): Layer {
@@ -227,6 +235,8 @@ fun Layer.withOpacity(opacity: Float): Layer {
         is GifLayer -> copy(opacity = value)
         is CutoutLayer -> copy(opacity = value)
         is WidgetLayer -> copy(opacity = value)
+        is NotificationListLayer -> copy(opacity = value)
+        is NowPlayingLayer -> copy(opacity = value)
     }
 }
 
@@ -237,6 +247,8 @@ val Layer.textStyle: TextStyleSpec?
         is DateLayer -> style
         is TextLayer -> style
         is WidgetLayer -> style
+        is NotificationListLayer -> style
+        is NowPlayingLayer -> style
         else -> null
     }
 
@@ -245,6 +257,8 @@ fun Layer.withTextStyle(style: TextStyleSpec): Layer = when (this) {
     is DateLayer -> copy(style = style)
     is TextLayer -> copy(style = style)
     is WidgetLayer -> copy(style = style)
+    is NotificationListLayer -> copy(style = style)
+    is NowPlayingLayer -> copy(style = style)
     else -> this
 }
 

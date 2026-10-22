@@ -7,6 +7,17 @@
       system Photo Picker, which grants access per file, and exports are written through MediaStore.
     -->
 
+    <!--
+      Lets Settings > Lock scene notifications list apps by their launcher icon, so the user can pick
+      priority apps. Launcher activities only — not QUERY_ALL_PACKAGES.
+    -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+    </queries>
+
     <application
         android:name=".LayerLockApplication"
         android:allowBackup="true"

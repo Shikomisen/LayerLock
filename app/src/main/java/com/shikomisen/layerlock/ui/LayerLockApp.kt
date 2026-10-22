@@ -20,6 +20,7 @@ import com.shikomisen.layerlock.editor.EditorScreen
 import com.shikomisen.layerlock.library.LibraryScreen
 import com.shikomisen.layerlock.onboarding.OnboardingScreen
 import com.shikomisen.layerlock.pro.PaywallScreen
+import com.shikomisen.layerlock.settings.NotificationAppsScreen
 import com.shikomisen.layerlock.settings.SettingsScreen
 
 /**
@@ -33,6 +34,7 @@ sealed interface Destination {
     data object Library : Destination
     data class Editor(val sceneId: String) : Destination
     data object Settings : Destination
+    data object NotificationApps : Destination
     data class Paywall(val feature: ProFeature? = null) : Destination
 }
 
@@ -91,7 +93,10 @@ fun LayerLockApp() {
             Destination.Settings -> SettingsScreen(
                 onBack = { back() },
                 onShowPaywall = { navigate(Destination.Paywall()) },
+                onOpenNotificationApps = { navigate(Destination.NotificationApps) },
             )
+
+            Destination.NotificationApps -> NotificationAppsScreen(onBack = { back() })
 
             is Destination.Paywall -> PaywallScreen(
                 highlighted = current.feature,

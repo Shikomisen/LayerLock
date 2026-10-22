@@ -31,6 +31,7 @@ import com.shikomisen.layerlock.scene.Scene
 import com.shikomisen.layerlock.scene.ScenePresets
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.combine
@@ -66,6 +67,7 @@ class LayerLockWallpaperService : WallpaperService() {
         private var scene: Scene? = null
         private var settings = AppSettings()
         private var widgets = WidgetSnapshot()
+        private var widgetsJob: Job? = null
 
         private var isVisible = false
         private var surfaceWidth = 0
@@ -139,8 +141,17 @@ class LayerLockWallpaperService : WallpaperService() {
 
         override fun onVisibilityChanged(visible: Boolean) {
             isVisible = visible
+            widgetsJob?.cancel()
+            widgetsJob = null
             if (visible) {
-                widgets = widgetDataSource.current()
+                // Live widget data only while someone can see it: the battery receiver, and the
+                // redraws a change triggers, end with the collection.
+                widgetsJob = scope.launch {
+                    widgetDataSource.snapshots().collect { snapshot ->
+                        widgets = snapshot
+                        requestDraw()
+                    }
+                }
                 player?.play()
                 requestDraw()
             } else {
@@ -346,6 +357,9 @@ class LayerLockWallpaperService : WallpaperService() {
             widgets = widgets,
             skipBackground = false,
             editor = null,
+            // The wallpaper is the home screen (and the system lock screen behind the custom one);
+            // panels belong to the custom lock screen alone.
+            lockScreenLayers = false,
         )
 
         /**

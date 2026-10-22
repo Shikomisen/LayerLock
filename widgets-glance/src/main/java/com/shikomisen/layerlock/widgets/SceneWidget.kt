@@ -128,7 +128,8 @@ class SceneWidget : GlanceAppWidget() {
             scene = scene,
             viewWidth = width.toFloat(),
             viewHeight = height.toFloat(),
-            frame = SceneCanvasRenderer.Frame(assets = assets, widgets = widgets),
+            // A home-screen widget is home screen: lock-screen-only layers stay off it.
+            frame = SceneCanvasRenderer.Frame(assets = assets, widgets = widgets, lockScreenLayers = false),
         )
         return bitmap
     }

@@ -19,11 +19,16 @@ import com.shikomisen.layerlock.scene.DateLayer
 import com.shikomisen.layerlock.scene.GifLayer
 import com.shikomisen.layerlock.scene.ImageLayer
 import com.shikomisen.layerlock.scene.Layer
+import com.shikomisen.layerlock.scene.NotificationListLayer
+import com.shikomisen.layerlock.scene.NowPlayingLayer
 import com.shikomisen.layerlock.scene.ScaleMode
 import com.shikomisen.layerlock.scene.Scene
 import com.shikomisen.layerlock.scene.TextLayer
 import com.shikomisen.layerlock.scene.VideoLayer
+import com.shikomisen.layerlock.scene.WidgetKind
 import com.shikomisen.layerlock.scene.WidgetLayer
+import com.shikomisen.layerlock.scene.isLockScreenOnly
+import com.shikomisen.layerlock.scene.isPanel
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
@@ -60,6 +65,13 @@ class SceneCanvasRenderer {
         val skipBackground: Boolean = false,
         val watermark: Boolean = false,
         val editor: EditorOverlay? = null,
+        /** Touch state of panel layers. Only the lock scene ever sets this. */
+        val panels: PanelInteraction = PanelInteraction(),
+        /**
+         * Whether to draw lock-screen-only layers (see `isLockScreenOnly`). True for the lock scene
+         * and the editor; the wallpaper, home-screen widgets and exports turn it off.
+         */
+        val lockScreenLayers: Boolean = true,
     )
 
     /** Editor-only chrome. Never set by the wallpaper or lock-screen hosts. */
@@ -117,6 +129,7 @@ class SceneCanvasRenderer {
         scene.drawOrder.forEach { layer ->
             if (!layer.visible) return@forEach
             if (layer.id in frame.externallyDrawnLayerIds) return@forEach
+            if (layer.isLockScreenOnly && !frame.lockScreenLayers) return@forEach
             drawLayer(canvas, scene, layer, frame)
         }
 
@@ -211,7 +224,14 @@ class SceneCanvasRenderer {
         val save = canvas.save()
         canvas.translate(layer.transform.x, layer.transform.y)
         canvas.rotate(layer.transform.rotation)
-        canvas.scale(layer.transform.effectiveScaleX, layer.transform.effectiveScaleY)
+        if (layer.isPanel) {
+            // Panels lay out inside a box that already includes the stretch, so they scale
+            // uniformly: resizing a list reflows it instead of squashing its text.
+            canvas.scale(layer.transform.scale, layer.transform.scale)
+            canvas.translate(-Panels.boxWidth(layer) / 2f, -Panels.boxHeight(layer) / 2f)
+        } else {
+            canvas.scale(layer.transform.effectiveScaleX, layer.transform.effectiveScaleY)
+        }
 
         when (layer) {
             is ClockLayer -> TextPainter.draw(
@@ -230,12 +250,7 @@ class SceneCanvasRenderer {
 
             is TextLayer -> TextPainter.draw(canvas, layer.text, layer.style, layer.opacity)
 
-            is WidgetLayer -> TextPainter.draw(
-                canvas,
-                LayerGeometry.widgetText(layer, frame.widgets),
-                layer.style,
-                layer.opacity,
-            )
+            is WidgetLayer -> drawWidget(canvas, layer, frame)
 
             is ImageLayer -> drawMedia(
                 canvas,
@@ -265,9 +280,41 @@ class SceneCanvasRenderer {
             )
 
             is GifLayer -> drawAnimated(canvas, scene, layer, frame)
+
+            is NotificationListLayer -> NotificationListPanel.draw(
+                canvas = canvas,
+                layer = layer,
+                widgets = frame.widgets,
+                timeMillis = frame.timeMillis,
+                interaction = frame.panels,
+                inEditor = frame.editor != null,
+            )
+
+            is NowPlayingLayer -> NowPlayingPanel.draw(
+                canvas = canvas,
+                layer = layer,
+                media = frame.widgets.media,
+                interaction = frame.panels,
+            )
         }
 
         canvas.restoreToCount(save)
+    }
+
+    /**
+     * A data widget's text. The battery widget, when it is not charging, draws a real battery filled
+     * to the current charge where the placeholder glyph would be; charging keeps its ⚡.
+     */
+    private fun drawWidget(canvas: Canvas, layer: WidgetLayer, frame: Frame) {
+        val text = LayerGeometry.widgetText(layer, frame.widgets)
+        val percent = frame.widgets.batteryPercent
+        if (layer.widgetKind == WidgetKind.BATTERY && layer.showIcon && !frame.widgets.isCharging && percent != null) {
+            TextPainter.drawWithLeadingIcon(canvas, text, layer.style, layer.opacity) { c, left, advance, baseline, paint ->
+                BatteryIcon.draw(c, left, advance, baseline, layer.style.fontSize, percent, paint)
+            }
+        } else {
+            TextPainter.draw(canvas, text, layer.style, layer.opacity)
+        }
     }
 
     /**

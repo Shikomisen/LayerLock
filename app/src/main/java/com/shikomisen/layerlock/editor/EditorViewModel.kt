@@ -28,6 +28,8 @@ import com.shikomisen.layerlock.scene.DateLayer
 import com.shikomisen.layerlock.scene.GifLayer
 import com.shikomisen.layerlock.scene.ImageLayer
 import com.shikomisen.layerlock.scene.Layer
+import com.shikomisen.layerlock.scene.NotificationListLayer
+import com.shikomisen.layerlock.scene.NowPlayingLayer
 import com.shikomisen.layerlock.scene.ScaleMode
 import com.shikomisen.layerlock.scene.Scene
 import com.shikomisen.layerlock.scene.SceneOps
@@ -38,6 +40,8 @@ import com.shikomisen.layerlock.scene.Transform
 import com.shikomisen.layerlock.scene.VideoLayer
 import com.shikomisen.layerlock.scene.WidgetKind
 import com.shikomisen.layerlock.scene.WidgetLayer
+import com.shikomisen.layerlock.scene.isPanel
+import com.shikomisen.layerlock.scene.textStyle
 import com.shikomisen.layerlock.scene.withOpacity
 import com.shikomisen.layerlock.scene.withTextStyle
 import com.shikomisen.layerlock.scene.withTransform
@@ -121,7 +125,7 @@ class EditorViewModel(
             }
         }
 
-        refreshWidgets()
+        collectWidgets()
     }
 
     // -- Saving -------------------------------------------------------------------------------
@@ -161,9 +165,17 @@ class EditorViewModel(
         assets.prepare(scene)
     }
 
-    private fun refreshWidgets() {
+    /**
+     * Keeps the preview's widget layers live, the same as the lock scene and wallpaper. Started once,
+     * from `init`; it already reflects every change, so nothing needs to ask it to refresh.
+     */
+    private fun collectWidgets() {
         viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(widgets = widgetDataSource.current())
+            widgetDataSource.snapshots().collect { widgets ->
+                // The editor only runs inside the unlocked app, so notification content is not
+                // something it needs to hide.
+                _uiState.value = _uiState.value.copy(widgets = widgets.copy(deviceUnlocked = true))
+            }
         }
     }
 
@@ -439,13 +451,7 @@ class EditorViewModel(
     fun updateTextStyle(layerId: String, transform: (TextStyleSpec) -> TextStyleSpec) {
         val scene = _uiState.value.scene ?: return
         val layer = SceneOps.findLayer(scene, layerId) ?: return
-        val style = when (layer) {
-            is ClockLayer -> layer.style
-            is DateLayer -> layer.style
-            is TextLayer -> layer.style
-            is WidgetLayer -> layer.style
-            else -> return
-        }
+        val style = layer.textStyle ?: return
 
         val updated = transform(style)
         val family = FontCatalog.families.firstOrNull { it.id == updated.fontFamily }
@@ -479,7 +485,6 @@ class EditorViewModel(
             val layer = SceneOps.findLayer(scene, layerId) as? WidgetLayer ?: return@mutate scene
             SceneOps.replaceLayer(scene, layer.copy(widgetKind = kind))
         }
-        refreshWidgets()
     }
 
     fun renameScene(name: String) = mutate { it.copy(name = name) }
@@ -502,6 +507,22 @@ class EditorViewModel(
 
     fun addWidget(kind: WidgetKind) = addLayer { scene ->
         WidgetLayer(id = newLayerId(), transform = centreOf(scene), widgetKind = kind)
+    }
+
+    fun addNotificationList() = addLayer { scene ->
+        NotificationListLayer(id = newLayerId(), transform = centreOf(scene))
+    }
+
+    fun addNowPlaying() = addLayer { scene ->
+        NowPlayingLayer(id = newLayerId(), transform = centreOf(scene))
+    }
+
+    /** Edits a panel layer's own options (card colour, time window, artwork). */
+    fun updatePanel(layerId: String, transform: (Layer) -> Layer) {
+        mutate { scene ->
+            val layer = SceneOps.findLayer(scene, layerId)?.takeIf { it.isPanel } ?: return@mutate scene
+            SceneOps.replaceLayer(scene, transform(layer))
+        }
     }
 
     /** Imports the picked media, then adds the matching layer type. */
@@ -838,6 +859,8 @@ class EditorViewModel(
             is GifLayer -> layer.copy(id = id, transform = offset)
             is CutoutLayer -> layer.copy(id = id, transform = offset)
             is WidgetLayer -> layer.copy(id = id, transform = offset)
+            is NotificationListLayer -> layer.copy(id = id, transform = offset)
+            is NowPlayingLayer -> layer.copy(id = id, transform = offset)
         }
     }
 
