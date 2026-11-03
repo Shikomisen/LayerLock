@@ -1,8 +1,15 @@
 <resources>
     <string name="notification_listener_label">LayerLock notifications</string>
 
-    <!-- Fullscreen and translucent: the scene supplies every pixel, including behind the bars. -->
-    <style name="Theme.LayerLock.LockScreen" parent="android:Theme.Material.NoActionBar.Fullscreen">
+    <!--
+      Edge to edge with transparent bars: the scene supplies every pixel, including behind the bars.
+
+      The status bar is hidden by LockScreenActivity (hideStatusBarUntilSwiped), not by this theme.
+      It used to be Theme.Material.NoActionBar.Fullscreen, whose legacy FLAG_FULLSCREEN reveals the
+      bar transiently on a swipe — and over a locked keyguard Nothing OS draws a transient status bar
+      as an empty grey strip instead of the time, signal and battery.
+    -->
+    <style name="Theme.LayerLock.LockScreen" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">@android:color/black</item>
         <item name="android:windowNoTitle">true</item>
         <item name="android:windowShowWallpaper">false</item>

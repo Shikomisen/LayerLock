@@ -8,6 +8,7 @@ import android.content.IntentFilter
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
+import android.view.MotionEvent
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -43,7 +44,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import com.shikomisen.layerlock.canvas.PanelHit
@@ -151,6 +155,11 @@ class LockScreenActivity : ComponentActivity() {
     /** One curtain animation per panel, so a second tap mid-animation reverses it cleanly. */
     private val curtainJobs = HashMap<String, Job>()
 
+    private val insetsController by lazy { WindowCompat.getInsetsController(window, window.decorView) }
+
+    /** Where the swipe [followStatusBarSwipe] is following began, or NaN when there is none. */
+    private var statusBarSwipeFromY = Float.NaN
+
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             when (intent.action) {
@@ -172,6 +181,7 @@ class LockScreenActivity : ComponentActivity() {
             setShowWhenLockedCompat(true)
         }
         WindowCompat.setDecorFitsSystemWindows(window, false)
+        hideStatusBarUntilSwiped()
         registerReceiver(
             screenReceiver,
             IntentFilter().apply {
@@ -335,11 +345,70 @@ class LockScreenActivity : ComponentActivity() {
         lastInteraction = SystemClock.uptimeMillis()
     }
 
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        followStatusBarSwipe(event)
+        return super.dispatchTouchEvent(event)
+    }
+
     override fun onDestroy() {
         runCatching { unregisterReceiver(screenReceiver) }
         assets?.release()
         assets = null
         super.onDestroy()
+    }
+
+    /**
+     * The scene owns the top of the screen: the status bar is hidden, and a swipe down from the top
+     * edge brings the real one — time, signal, battery — back for [STATUS_BAR_SHOWN_MS] before it
+     * tucks away again. A second swipe, on the bar, pulls the shade down as it does anywhere else.
+     * Only the status bar: the navigation bar stays, since its bottom-edge gesture is how the user
+     * leaves.
+     *
+     * Two Nothing OS quirks while this window occludes the keyguard decide how:
+     * - A bar the system reveals *transiently* — the theme's legacy fullscreen flag, or
+     *   `BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE` — is drawn as an empty grey strip.
+     * - Under [WindowInsetsControllerCompat.BEHAVIOR_DEFAULT] the bar is drawn in full, but the same
+     *   swipe also pulls the whole notification shade down over the scene.
+     *
+     * So the swipe stays transient, which keeps the shade where it is, and [followStatusBarSwipe]
+     * answers it by showing the bar properly: that ends the transient reveal, and a bar shown that
+     * way is drawn in full.
+     */
+    private fun hideStatusBarUntilSwiped() {
+        val controller = insetsController
+        controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        controller.hide(WindowInsetsCompat.Type.statusBars())
+
+        val hideAgain = Runnable { controller.hide(WindowInsetsCompat.Type.statusBars()) }
+        ViewCompat.setOnApplyWindowInsetsListener(window.decorView) { view, insets ->
+            if (insets.isVisible(WindowInsetsCompat.Type.statusBars())) {
+                view.removeCallbacks(hideAgain)
+                view.postDelayed(hideAgain, STATUS_BAR_SHOWN_MS)
+            }
+            ViewCompat.onApplyWindowInsets(view, insets)
+        }
+    }
+
+    /**
+     * Shows the status bar for a swipe down that starts on the top edge, where the hidden bar would
+     * be. The swipe also goes on to the scene as usual.
+     */
+    private fun followStatusBarSwipe(event: MotionEvent) {
+        val density = resources.displayMetrics.density
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                val edge = ViewCompat.getRootWindowInsets(window.decorView)
+                    ?.getInsetsIgnoringVisibility(WindowInsetsCompat.Type.statusBars())?.top
+                    ?.takeIf { it > 0 }?.toFloat()
+                    ?: (STATUS_BAR_EDGE_DP * density)
+                statusBarSwipeFromY = if (event.y <= edge) event.y else Float.NaN
+            }
+            // Any comparison with NaN is false, so this is a no-op while no swipe is being followed.
+            MotionEvent.ACTION_MOVE -> if (event.y - statusBarSwipeFromY > STATUS_BAR_SWIPE_DP * density) {
+                statusBarSwipeFromY = Float.NaN
+                insetsController.show(WindowInsetsCompat.Type.statusBars())
+            }
+        }
     }
 
     private fun setShowWhenLockedCompat(show: Boolean) {
@@ -570,6 +639,15 @@ private const val SWIPE_DISMISS_FRACTION = 0.35f
 
 /** How long a panel's curtain takes to close or open. */
 private const val CURTAIN_MS = 320
+
+/** How long the status bar stays after a swipe down brings it over the scene. */
+private const val STATUS_BAR_SHOWN_MS = 4_000L
+
+/** How far down a swipe has to start to count as coming from the top edge, if the bar's height is unknown. */
+private const val STATUS_BAR_EDGE_DP = 48f
+
+/** How far a swipe from the top edge has to travel to bring the status bar. */
+private const val STATUS_BAR_SWIPE_DP = 32f
 
 @Composable
 private fun UnlockHint(text: String, modifier: Modifier = Modifier) {
