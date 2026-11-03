@@ -6,12 +6,14 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.service.wallpaper.WallpaperService
 import android.util.Log
 import android.view.Surface
 import android.view.SurfaceHolder
+import android.view.WindowManager
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
@@ -290,6 +292,8 @@ class LayerLockWallpaperService : WallpaperService() {
 
         private fun drawWithGl(current: Scene) {
             val glRenderer = gl ?: return
+            val lock = portraitLock()
+            glRenderer.setContentRotation(lock.degrees)
             glRenderer.setBackgroundFraming(
                 current.background.offsetX,
                 current.background.offsetY,
@@ -297,7 +301,7 @@ class LayerLockWallpaperService : WallpaperService() {
             )
             val key = overlayContentKey(current)
             if (key != overlayKey) {
-                glRenderer.setOverlay(renderOverlay(current))
+                glRenderer.setOverlay(renderOverlay(current, lock))
                 overlayKey = key
             }
             val drawn = glRenderer.drawFrame(videoSize.width, videoSize.height)
@@ -314,13 +318,23 @@ class LayerLockWallpaperService : WallpaperService() {
             try {
                 canvas = holder.lockCanvas()
                 if (canvas != null) {
+                    val lock = portraitLock()
+                    val save = canvas.save()
+                    if (lock.degrees != 0) {
+                        // Turn the portrait scene back against the display's rotation, about the
+                        // surface's centre, so it stays exactly where it was on the glass.
+                        canvas.translate(surfaceWidth / 2f, surfaceHeight / 2f)
+                        canvas.rotate(-lock.degrees.toFloat())
+                        canvas.translate(-lock.width / 2f, -lock.height / 2f)
+                    }
                     renderer.draw(
                         canvas = canvas,
                         scene = current,
-                        viewWidth = surfaceWidth.toFloat(),
-                        viewHeight = surfaceHeight.toFloat(),
+                        viewWidth = lock.width.toFloat(),
+                        viewHeight = lock.height.toFloat(),
                         frame = frameFor(current),
                     )
+                    canvas.restoreToCount(save)
                 }
             } catch (e: IllegalArgumentException) {
                 // The surface can go away between the visibility check and lockCanvas.
@@ -331,24 +345,62 @@ class LayerLockWallpaperService : WallpaperService() {
             }
         }
 
-        /** Renders every non-video layer into a bitmap for the GL compositor to blend over the video. */
-        private fun renderOverlay(current: Scene): Bitmap {
-            val bitmap = overlayBitmap ?: Bitmap.createBitmap(
-                surfaceWidth,
-                surfaceHeight,
-                Bitmap.Config.ARGB_8888,
-            ).also { overlayBitmap = it }
+        /**
+         * Renders every non-video layer into a bitmap for the GL compositor to blend over the video —
+         * at the scene's portrait size, which the compositor turns along with the video.
+         */
+        private fun renderOverlay(current: Scene, lock: PortraitLock): Bitmap {
+            val bitmap = overlayBitmap
+                ?.takeIf { it.width == lock.width && it.height == lock.height }
+                ?: Bitmap.createBitmap(lock.width, lock.height, Bitmap.Config.ARGB_8888).also { overlayBitmap = it }
 
             bitmap.eraseColor(0)
             renderer.draw(
                 canvas = Canvas(bitmap),
                 scene = current,
-                viewWidth = surfaceWidth.toFloat(),
-                viewHeight = surfaceHeight.toFloat(),
+                viewWidth = lock.width.toFloat(),
+                viewHeight = lock.height.toFloat(),
                 // The video *is* the background here, so the canvas must not paint over it.
                 frame = frameFor(current).copy(skipBackground = true),
             )
             return bitmap
+        }
+
+        /**
+         * How the scene sits on the surface: always upright in the phone's natural (portrait)
+         * orientation, never re-laid out for landscape.
+         *
+         * Scenes are authored portrait, and the launcher on the test device is portrait-only — yet the
+         * wallpaper can still be handed landscape surfaces: behind a landscape app, during the rotation
+         * back from one, and whenever a fixed landscape rotation was left behind by accepting the
+         * system's rotation suggestion. Drawn naively, the scene is re-cropped to cover a landscape
+         * screen, so it visibly lurches and zooms. Instead it is drawn at portrait size and turned
+         * against the display rotation, so on the glass it does not move at all.
+         */
+        private fun portraitLock(): PortraitLock {
+            val rotation = displayRotationDegrees()
+            val turned = surfaceWidth > surfaceHeight && (rotation == 90 || rotation == 270)
+            return if (turned) {
+                PortraitLock(degrees = rotation, width = surfaceHeight, height = surfaceWidth)
+            } else {
+                PortraitLock(degrees = 0, width = surfaceWidth, height = surfaceHeight)
+            }
+        }
+
+        /** The display's rotation from its natural orientation, in degrees. */
+        private fun displayRotationDegrees(): Int {
+            val display = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                displayContext?.display
+            } else {
+                @Suppress("DEPRECATION")
+                this@LayerLockWallpaperService.getSystemService(WindowManager::class.java)?.defaultDisplay
+            }
+            return when (display?.rotation) {
+                Surface.ROTATION_90 -> 90
+                Surface.ROTATION_180 -> 180
+                Surface.ROTATION_270 -> 270
+                else -> 0
+            }
         }
 
         private fun frameFor(current: Scene) = SceneCanvasRenderer.Frame(
@@ -413,6 +465,12 @@ class LayerLockWallpaperService : WallpaperService() {
         /** Shown when no scene has been assigned yet, so the wallpaper is never just black. */
         private fun placeholderScene(): Scene = ScenePresets.blank("placeholder", "LayerLock")
     }
+
+    /**
+     * The scene's portrait frame on the current surface: the scene is drawn [width] × [height] and
+     * then turned [degrees] (0 when the display is upright) to undo the display's rotation.
+     */
+    private class PortraitLock(val degrees: Int, val width: Int, val height: Int)
 
     companion object {
 

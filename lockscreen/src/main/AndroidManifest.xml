@@ -21,12 +21,19 @@
     -->
 
     <application>
+        <!--
+          Portrait, like the system lock screen. Without it the scene took whatever rotation the last
+          app left behind: with auto-rotate off, accepting the rotation suggestion in a landscape app
+          sets a fixed landscape rotation, and the lock scene then opened sideways until the user
+          turned the phone. Scenes are authored portrait; there is no landscape layout to show.
+        -->
         <activity
             android:name=".LockScreenActivity"
             android:excludeFromRecents="true"
             android:exported="false"
             android:launchMode="singleTask"
             android:noHistory="true"
+            android:screenOrientation="portrait"
             android:showOnLockScreen="true"
             android:taskAffinity="com.shikomisen.layerlock.lockscreen"
             android:theme="@style/Theme.LayerLock.LockScreen" />

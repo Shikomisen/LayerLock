@@ -15,6 +15,9 @@ import android.view.Surface
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
+import kotlin.math.cos
+import kotlin.math.roundToInt
+import kotlin.math.sin
 
 /**
  * GL compositor for scenes with a video background.
@@ -49,6 +52,9 @@ internal class GlWallpaperRenderer(
     private var offsetY = 0f
     private var zoom = 1f
 
+    /** Degrees the content is turned against the display's rotation. See [setContentRotation]. */
+    private var contentRotation = 0
+
     private val stMatrix = FloatArray(16)
 
     /**
@@ -63,9 +69,7 @@ internal class GlWallpaperRenderer(
         floatArrayOf(0f, 0f, 1f, 0f, 0f, 1f, 1f, 1f),
     )
 
-    private val quadVertices = floatBuffer(
-        floatArrayOf(-1f, -1f, 1f, -1f, -1f, 1f, 1f, 1f),
-    )
+    private val quadVertices = floatBuffer(UPRIGHT_QUAD)
 
     private val overlayTexCoords = floatBuffer(
         // The canvas bitmap has its origin top-left; GL samples bottom-up, so V is flipped here.
@@ -224,7 +228,10 @@ internal class GlWallpaperRenderer(
     private fun updateVideoTexCoords(videoWidth: Int, videoHeight: Int) {
         if (videoWidth <= 0 || videoHeight <= 0 || width <= 0 || height <= 0) return
 
-        val surfaceAspect = width.toFloat() / height
+        // Cover the scene's portrait frame, not the surface: when the content is turned a quarter,
+        // its width runs along the surface's height.
+        val quarterTurned = contentRotation % 180 != 0
+        val surfaceAspect = if (quarterTurned) height.toFloat() / width else width.toFloat() / height
         val videoAspect = videoWidth.toFloat() / videoHeight
 
         var cropX = 0f
@@ -255,6 +262,37 @@ internal class GlWallpaperRenderer(
             floatArrayOf(left, vMin, right, vMin, left, vMax, right, vMax),
         )
         videoTexCoords.position(0)
+    }
+
+    /**
+     * Turns the video and overlay [degrees] (0, 90, 180 or 270) against the display's rotation, so a
+     * portrait scene stays put on the glass when the surface goes landscape. The overlay bitmap must
+     * then be rendered at the scene's portrait size, with width and height swapped from the surface's.
+     *
+     * The full-screen quad maps onto itself under a quarter turn, so rotating its corners — and
+     * leaving the texture coordinates attached to them — turns the picture without moving the quad.
+     */
+    fun setContentRotation(degrees: Int) {
+        val normalised = ((degrees % 360) + 360) % 360
+        if (normalised == contentRotation) return
+        contentRotation = normalised
+
+        val radians = Math.toRadians(normalised.toDouble())
+        // Exact quarter turns: rounding keeps the corners on ±1 instead of 6e-17 away from it.
+        val cosine = cos(radians).roundToInt().toFloat()
+        val sine = sin(radians).roundToInt().toFloat()
+        val turned = FloatArray(UPRIGHT_QUAD.size)
+        for (i in UPRIGHT_QUAD.indices step 2) {
+            val x = UPRIGHT_QUAD[i]
+            val y = UPRIGHT_QUAD[i + 1]
+            // Counter-clockwise in GL's y-up clip space, which is what undoes a display rotated the
+            // other way.
+            turned[i] = x * cosine - y * sine
+            turned[i + 1] = x * sine + y * cosine
+        }
+        quadVertices.clear()
+        quadVertices.put(turned)
+        quadVertices.position(0)
     }
 
     /** The scene's background framing. Set whenever the scene changes; see [updateVideoTexCoords]. */
@@ -402,6 +440,9 @@ internal class GlWallpaperRenderer(
 
     private companion object {
         const val TAG = "LayerLockGl"
+
+        /** Full-screen triangle strip in clip space: bottom-left, bottom-right, top-left, top-right. */
+        val UPRIGHT_QUAD = floatArrayOf(-1f, -1f, 1f, -1f, -1f, 1f, 1f, 1f)
 
         val IDENTITY = floatArrayOf(
             1f, 0f, 0f, 0f,
