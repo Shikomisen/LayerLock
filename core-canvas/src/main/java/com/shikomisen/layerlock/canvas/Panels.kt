@@ -30,7 +30,8 @@ sealed interface PanelTarget {
     /** Stable identity, for expansion and swipe state. */
     val id: String
 
-    data class Notification(val key: String, val clearable: Boolean) : PanelTarget {
+    /** [nested] when it is listed inside an expanded app group, where a tap opens it straight away. */
+    data class Notification(val key: String, val clearable: Boolean, val nested: Boolean = false) : PanelTarget {
         override val id: String get() = key
     }
 
@@ -97,8 +98,13 @@ data class PanelScroll(val layerId: String, val column: Int, val offset: Float =
  * but the lock scene — the editor, wallpaper and exports always draw panels at rest.
  */
 data class PanelInteraction(
-    /** The row showing its full text, or the app group showing its notifications. */
+    /** The notification row showing its full text. */
     val expandedId: String? = null,
+    /**
+     * The app group showing its notifications. Separate from [expandedId] so that tapping a
+     * notification inside an open group does not close the group around it.
+     */
+    val expandedGroupId: String? = null,
     /** The row being dragged sideways, and how far, in panel px. */
     val swipingId: String? = null,
     val swipeOffset: Float = 0f,

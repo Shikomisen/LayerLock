@@ -159,7 +159,7 @@ internal object NotificationListPanel {
         layer: NotificationListLayer,
         items: List<LockNotification>,
         timeMillis: Long,
-        expandedId: String?,
+        expandedGroupId: String?,
     ): List<Entry> {
         val cutoff = timeMillis - layer.recentMinutes.coerceAtLeast(0) * 60_000L
         val (recent, older) = items.partition { it.postedAt >= cutoff }
@@ -175,7 +175,7 @@ internal object NotificationListPanel {
                 } else {
                     entries += Entry.Group(group)
                     // An expanded group lists its notifications underneath it.
-                    if (expandedId == groupTarget(group).id) {
+                    if (expandedGroupId == groupTarget(group).id) {
                         group.forEach { entries += Entry.Single(it, indented = true) }
                     }
                 }
@@ -194,7 +194,7 @@ internal object NotificationListPanel {
         metrics: Metrics,
         bodyPaint: TextPaint,
     ): Column {
-        val entries = entries(layer, items, timeMillis, interaction.expandedId)
+        val entries = entries(layer, items, timeMillis, interaction.expandedGroupId)
         val scroll = interaction.scroll?.takeIf { it.layerId == layer.id && it.column == index }
         val rows = mutableListOf<Row>()
         val labels = mutableListOf<Label>()
@@ -261,8 +261,9 @@ internal object NotificationListPanel {
         return when (entry) {
             is Entry.Single -> {
                 val notification = entry.notification
-                val target = PanelTarget.Notification(notification.key, notification.isClearable)
-                val expanded = interaction.expandedId == target.id
+                val target = PanelTarget.Notification(notification.key, notification.isClearable, nested = indented)
+                // A notification inside an open group opens on a tap rather than expanding.
+                val expanded = !indented && interaction.expandedId == target.id
                 val revealed = notification.revealed(widgets.deviceUnlocked)
                 val title = (if (revealed) notification.title else notification.publicTitle)
                     ?.takeIf { it.isNotBlank() }

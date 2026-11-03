@@ -389,8 +389,9 @@ class LockScreenActivity : ComponentActivity() {
      * - A notification expands on the first tap and opens on the second. Opening sends the app's
      *   own tap action and then steps aside, so the user unlocks on the system lock screen as usual
      *   and lands in the app.
-     * - An app group expands into its notifications, or collapses again.
-     * - Either one, while its content is hidden because the device is locked, first asks the system
+     * - An app group's row opens it to list its notifications, or closes it again; a notification
+     *   listed inside an open group opens on the first tap — the group was the expansion.
+     * - Either row, while its content is hidden because the device is locked, first asks the system
      *   to confirm the owner ([OwnerCheck] — face, fingerprint or PIN); once confirmed it expands
      *   with its content showing, and so does everything else until the screen next turns off.
      * - Media buttons act on the session the player is showing; a tap on the bar seeks there.
@@ -400,7 +401,7 @@ class LockScreenActivity : ComponentActivity() {
     private fun onPanelTap(hit: PanelHit?, scene: Scene, widgets: WidgetSnapshot) {
         val target = hit?.target
         if (target == null) {
-            panels = panels.copy(expandedId = null, scroll = null)
+            panels = panels.copy(expandedId = null, expandedGroupId = null, scroll = null)
             return
         }
         when (target) {
@@ -409,15 +410,17 @@ class LockScreenActivity : ComponentActivity() {
             is PanelTarget.ScrollArea -> Unit
 
             is PanelTarget.Notification -> when {
-                panels.expandedId == target.id -> if (NotificationMirror.open(this, target.key)) dismissScene()
+                // Inside an open group, or already expanded: open it.
+                target.nested || panels.expandedId == target.id ->
+                    if (NotificationMirror.open(this, target.key)) dismissScene()
                 hiddenUntilConfirmed(widgets, listOf(target.key)) -> confirmOwnerThen { expand(target.id) }
                 else -> expand(target.id)
             }
 
             is PanelTarget.AppGroup -> when {
-                panels.expandedId == target.id -> panels = panels.copy(expandedId = null)
-                hiddenUntilConfirmed(widgets, target.keys) -> confirmOwnerThen { expand(target.id) }
-                else -> expand(target.id)
+                panels.expandedGroupId == target.id -> panels = panels.copy(expandedGroupId = null)
+                hiddenUntilConfirmed(widgets, target.keys) -> confirmOwnerThen { expandGroup(target.id) }
+                else -> expandGroup(target.id)
             }
 
             PanelTarget.Toggle -> toggleCurtain(hit.layerId)
@@ -435,6 +438,10 @@ class LockScreenActivity : ComponentActivity() {
 
     private fun expand(id: String) {
         panels = panels.copy(expandedId = id)
+    }
+
+    private fun expandGroup(id: String) {
+        panels = panels.copy(expandedGroupId = id)
     }
 
     /**
