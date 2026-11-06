@@ -92,6 +92,7 @@ Mapped directly to the brief this doc was built from:
 - `gif` — animated GIF, same transform system
 - `cutout` — a photo with the subject auto-segmented out (see below), so it can sit *in front of* the clock/date layer for a depth effect
 - `widget` — a data-driven tile (weather, battery, steps, next calendar event, etc.)
+- `collage` — a mosaic of shaped slots (grids, magazine mosaics, tetromino tilings), each cycling through many picked photos/videos with one of 48 transitions (see §6)
 
 **Depth/cutout tool**: use on-device subject segmentation via ML Kit's Selfie/Subject Segmentation to cut a person or object out of a photo so it can be layered in front of other elements. This runs live inside the wallpaper canvas, so the cutout stays fully interactive — move it, resize it, restack it — rather than being baked into a flat image.
 
@@ -157,6 +158,156 @@ A minimal JSON schema to start from — every layer shares the same transform sh
 
 Higher `z` renders in front. `gridSnapped` is editor metadata only — it never changes how `transform.x/y` is interpreted at render time, which keeps the renderer simple regardless of which editing mode the user was in.
 
+### The `collage` layer
+
+A collage is a mosaic of shaped slots — a plain grid, a magazine-style mosaic, a tetromino tiling — where each slot cycles through the picked photos and videos with a transition between them. It has a box of its own (`width` × `height` canvas px at scale 1, centred on `transform.x/y`) and lays its slots out *inside* that box: `transform.scale` scales everything uniformly, while the edge handles' `transform.stretchX/stretchY` grow the box and the slots reflow into it, so photos are never distorted. Nothing about which photo is in which slot is saved (see the timeline below).
+
+```json
+{
+  "id": "layer-4",
+  "type": "collage",
+  "z": 1,
+  "transform": { "x": 540, "y": 1200, "scale": 1.0, "rotation": 0 },
+  "width": 1080,
+  "height": 2400,
+  "layout": "hero",
+  "items": [
+    { "uri": "content://media/external/images/201", "kind": "image", "focusX": 0.5, "focusY": 0.3 },
+    { "uri": "content://media/external/images/202", "kind": "image", "focusX": 0.5, "focusY": 0.5 },
+    { "uri": "content://media/external/images/203", "kind": "image", "focusX": 0.4, "focusY": 0.2 },
+    { "uri": "content://media/external/video/204", "kind": "video", "focusX": 0.5, "focusY": 0.5 },
+    { "uri": "content://media/external/images/205", "kind": "image", "focusX": 0.5, "focusY": 0.5 },
+    { "uri": "content://media/external/images/206", "kind": "image", "focusX": 0.6, "focusY": 0.4 }
+  ],
+  "gap": 12,
+  "cornerRadius": 28,
+  "gapColor": "#00000000",
+  "holdSeconds": 5,
+  "transitionMillis": 900,
+  "transitions": ["crossfade", "push_left", "cover_down", "iris_in", "cube_left"],
+  "changeMode": "one_by_one",
+  "order": "shuffle",
+  "seed": 1,
+  "kenBurns": false,
+  "dim": 0.15,
+  "playVideos": true
+}
+```
+
+Besides the fields every layer shares (`id`, `z`, `transform`, `gridSnapped`, `opacity`, `visible`):
+
+| Field | Default | Meaning |
+|---|---|---|
+| `width`, `height` | `1080`, `2400` | The collage's box, in canvas px at scale 1 |
+| `layout` | `"mosaic"` | A built-in layout id (below). An unknown id falls back to `mosaic` rather than failing to load |
+| `items` | `[]` | The media the slots cycle through, as `CollageItem`s (below) |
+| `gap` | `12` | Space between slots and around the outside, in box px; `0` is edge to edge (0–120) |
+| `cornerRadius` | `28` | Rounding of every slot corner, in box px (0–200) |
+| `gapColor` | `"#00000000"` | Paints the gaps. Fully transparent lets the scene behind show through |
+| `holdSeconds` | `5` | How long a photo stays fully on screen before its slot moves on (0.5–600) |
+| `transitionMillis` | `900` | Length of each change, in ms (0–5000) |
+| `transitions` | a 13-transition mix | The pool each change picks from, pseudo-randomly per change. Empty means `crossfade` |
+| `changeMode` | `"one_by_one"` | When the slots change relative to each other (below) |
+| `order` | `"shuffle"` | `shuffle` deals the items in an order shuffled once per `seed`; `in_order` deals them as the user arranged them |
+| `seed` | `1` | Varies the shuffle and the transition picks. Reshuffling a collage is just a new seed |
+| `kenBurns` | `false` | Slow pan-and-zoom while a photo holds. Costs a repaint every frame, so off by default |
+| `dim` | `0` | 0–1 darkening over the slots, for legible text on top |
+| `playVideos` | `true` | Whether video items play live where the host can manage it, or always show their poster frame |
+
+The ranges in parentheses are what `SceneValidator.sanitise` clamps an imported scene to; it also drops items with a blank `uri`.
+
+**`CollageItem`:** `uri` (required, the media's URI), `kind` (`"image"`, the default, or `"video"`), and `focusX`/`focusY` (default `0.5`, range 0–1) — the point of the photo a slot keeps in view when it has to crop. Slots run from a tall I-piece to a wide strip, so a centre crop alone would keep cutting heads off.
+
+**`changeMode`:**
+
+| Value | Behaviour |
+|---|---|
+| `one_by_one` | Slots take turns, evenly spaced and never two at once: consecutive changes are at least a transition plus one second apart, so on layouts with many slots each photo stays up longer than `holdSeconds` |
+| `all_together` | Every slot changes at the same moment |
+| `wave` | Every slot changes, rippling across the layout from the top-left; the ripple spans at most half a cycle, capped at 1.4 s |
+| `random` | Each slot changes once per cycle at its own irregular offset, kept inside its share of the cycle so events stay in time order, and jittered no closer than a transition to its neighbours |
+
+Outside `wave`, which always runs from the top-left, `shuffle` (and `random`) also shuffle the order the slots take their turns in; `in_order` runs them in reading order.
+
+**`transitions`** — 48 values in 11 families. The family is only the editor picker's grouping and isn't saved. The three slide families are the three ways a slide can read: *push* moves both photos together, *slide over* brings the new one in over a still old one, *slide away* moves the old one off a still new one.
+
+| Family | # | Values |
+|---|---|---|
+| Basic | 5 | `cut`, `crossfade`, `fade_black`, `fade_white` (flash), `drift` |
+| Push | 4 | `push_left`, `push_right`, `push_up`, `push_down` |
+| Slide over | 4 | `cover_left`, `cover_right`, `cover_up`, `cover_down` |
+| Slide away | 4 | `uncover_left`, `uncover_right`, `uncover_up`, `uncover_down` |
+| Wipe | 6 | `wipe_left`, `wipe_right`, `wipe_up`, `wipe_down`, `wipe_diagonal`, `clock_wipe` |
+| Shapes | 5 | `iris_in`, `iris_out`, `diamond`, `barn_doors`, `split_open` |
+| Patterns | 5 | `blinds_horizontal`, `blinds_vertical`, `checkerboard`, `dissolve_tiles`, `strips` |
+| Motion | 7 | `zoom_in`, `zoom_out`, `spin`, `bounce_in`, `elastic`, `roll`, `shrink_grow` |
+| 3D | 5 | `flip_horizontal`, `flip_vertical`, `cube_left`, `cube_up`, `door` |
+| Blocks | 2 | `block_drop`, `block_build` |
+| Effects | 1 | `glitch` |
+
+The default set takes something from most families and nothing too loud: `crossfade`, `drift`, `push_left`, `push_up`, `cover_right`, `cover_down`, `wipe_right`, `iris_in`, `blinds_horizontal`, `zoom_in`, `flip_horizontal`, `cube_left`, `block_drop`.
+
+Every transition starts exactly on the settled outgoing photo and ends exactly on the settled incoming one, so there's no jump at either end. Each draws only through `SlotPainter`, which keeps it inside the slot's shape, and moves either the photo inside a fixed slot (push, slide over) or the whole tile, outline and all (flip, spin, block drop).
+
+### Collage layouts
+
+A layout is drawn as an ASCII grid: one string per row, one character per cell. Every distinct character is a slot, `.` is a cell left empty (the scene behind shows through), and the rows must all be the same length. A slot is any set of cells, so the same format covers plain grids, magazine mosaics and tetromino tilings. Slots are numbered in the reading order of each slot's first cell. Cells don't have to be square: the `tetris` layout below is 4 × 8, which on the default 1080 × 2400 box gives 270 × 300 cells, and stretching the box reflows them.
+
+```
+AAAA
+BBCD
+BBCD
+ECCD
+EEFD
+EFFF
+GGGH
+GHHH
+```
+
+**Gap and rounding.** The cell grid is laid out in the box shrunk by half a `gap` on every side, and each cell is inset by another half, so the outside margin matches the gap between slots. A multi-cell slot's outline is the union of its inset cells, a bridge across the gap between any two neighbouring cells of that slot, and a square over the gap's crossing wherever four of its cells meet. That gives exactly the slot's outline inset by half a gap, with no notch at an L's inside corner. `cornerRadius` then rounds every corner of that outline, inside corners included. Photos are cover-fitted to the slot's bounding box, cropped around the item's focus point, and filled into the outline through a `BitmapShader` rather than a clip, which gives tetromino edges and rounded corners the same anti-aliasing on software canvases as on hardware ones.
+
+**Built-in layouts** (`CollageLayouts` in `scene-schema`; a scene refers to them by id):
+
+| Id | Name | Grid | Slots | Shape |
+|---|---|---|---|---|
+| `mosaic` | Mosaic | 3 × 6 | 10 | Default. Big squares, wide bars and single cells |
+| `tetris` | Tetris | 4 × 8 | 8 | Tetromino tiling |
+| `tetris_stack` | Tetris stack | 4 × 10 | 11 | Taller tiling of interlocking pieces |
+| `pinwheel` | Pinwheel | 4 × 6 | 5 | Four pieces turning around a centre square |
+| `magazine` | Magazine | 4 × 8 | 7 | Large header over a mixed grid |
+| `hero` | Hero | 3 × 5 | 4 | One large photo over a row of three |
+| `spotlight` | Spotlight | 3 × 5 | 7 | One large photo between two rows of three |
+| `grid_2x3` | Six grid | 2 × 3 | 6 | Plain grid |
+| `grid_3x4` | Twelve grid | 3 × 4 | 12 | Plain grid |
+| `bricks` | Bricks | 4 × 6 | 15 | Offset brick rows |
+| `stairs` | Staircase | 4 × 6 | 9 | Squares and L-pieces interlocking down the screen |
+| `columns` | Columns | 3 × 8 | 9 | Staggered columns |
+| `strips` | Film strip | 1 × 4 | 4 | Stacked full-width strips |
+| `duo` | Duo | 1 × 2 | 2 | Two halves |
+| `trio` | Trio | 2 × 3 | 3 | One large on top, two halves below |
+| `single` | Slideshow | 1 × 1 | 1 | One slot, a plain slideshow |
+| `clock_window` | Clock window | 4 × 8 | 10 | Top three rows left empty for the clock |
+| `frame` | Frame | 4 × 6 | 10 | A ring of slots around an empty centre |
+
+### Collage design notes
+
+Two decisions shape the collage code in `core-canvas/.../canvas/collage/`. Keep both intact when changing it.
+
+**The timeline is stateless.** `CollageTimeline` works out each slot's state (the photo shown, the photo leaving, how far through the transition it is, and which transition) from the wall-clock time and the layer value alone, with nothing carried between frames. That's why the editor, the lock screen, the home-screen wallpaper and a PNG export all show the same photo in the same slot at the same moment without sharing any state. It also lets a host that has slept for an hour draw the right frame the instant it wakes, without replaying the hour.
+- Every slot runs the same cycle (`periodMillis`): a transition into a new photo, then the hold. Normally that is `transitionMillis + hold`; in `one_by_one` and `random` it stretches to at least `(transitionMillis + 1 s) × slots`, so a host that only draws during transitions gets to sleep between them (without that, the default 10-slot mosaic would start a change every 590 ms, inside the previous 900 ms one, and never stop drawing). `changeMode` only sets each slot's offset into the cycle.
+- Each slot change is an *event*, numbered in time order: the `k`-th change of the slot ranked `r` is event `k × slots + r`. Event `e` deals item `order[e mod n]` (with the drift below), and its transition is picked by hashing `seed` with `e`. Transitions with a random element (tile dissolve order, glitch offsets) are seeded from the event too, so the same instant always draws the same frame.
+- **No duplicates while there are enough photos.** The slots always hold the latest `slots` events, and each slot mid-transition also shows its outgoing photo, from `slots` events earlier. With `c` slots transitioning at once, the photos on screen are `slots + c` consecutive events, so none repeats with at least `slots + c + 1` items (the extra one absorbs the drift's skip). In `one_by_one` with transitions no longer than the cycle ÷ slots, `c` is at most 1 and `slots + 2` items suffice. When every slot changes together (`all_together`, `wave`), `c` reaches `slots`, and below `2 × slots + 1` items a photo leaving one slot can be seen arriving in another; that many photos really are on screen at once, so no dealing order avoids it.
+- **Drift.** When the item count and slot count share a factor, a plain `e mod n` would pin each slot to a subset of the photos for ever (4 slots and 8 photos: slot 0 alternates A, E, A, E…). So every `lcm(n, slots)` events the whole order slips by one, and over time every photo visits every slot.
+
+**Memory and battery.** A collage can hold dozens of photos, far more than fit in a wallpaper process decoded at once.
+- **Lazy, slot-sized decodes.** `SceneAssets` doesn't load collage media up front like other layers' media. As it draws, the renderer calls `AssetSource.request(uri, video, maxWidth, maxHeight)` for just what the timeline needs: what's on screen, what's mid-transition, and each slot's next photo, so a photo is normally decoded before its turn. Requests are non-blocking and deduplicated, and a photo that hasn't arrived yet draws as a faint placeholder. The decode size covers the layout's widest and tallest slot at the layer's scale and stretch (clamped to 64–2400 px), fill-scaled because slots crop. A video item decodes a scaled poster frame. Collage decodes use Coil's `INEXACT` precision, so they are never scaled up, and a `Transformation` caps each at twice the requested pixel count (floor about 2 MP) and 4096 px on the long edge, so a panorama cannot take 100+ MB or exceed a GPU texture. The library's `SceneAssets` decodes collage photos at 0.3× (`collageDecodeScale`), since its rows are thumbnails.
+- **LRU byte budget.** Collage bitmaps are tracked least recently requested first, against a budget of a fifth of the heap (32–160 MB). Over budget, the oldest are dropped — except anything requested within 4 s of the *most recent* request, which is the latest draw's working set. Measuring from the last request rather than from now keeps on-screen photos safe through a long hold, when nothing is drawn, and stops the evict-reload-redraw loop a byte cap alone would cause. Dropped bitmaps are never recycled, and nothing else keeps them alive (`SlotPainter` builds its `BitmapShader` per draw rather than caching it, because a cached shader pins its bitmap).
+- **Cached geometry.** Building tetromino outlines takes path ops, so slot geometry is cached on exactly what it depends on: layout, box size (stretch included), gap and corner radius. Dragging, fading or reshuffling a collage, or moving any timing slider, reuses it; only a layout, size, gap or rounding change rebuilds it. The timeline is cached per layer value.
+- **Hosts sleep through holds.** A collage makes the scene animated, but it only needs frames during transitions. `CollagePlan.millisUntilNextChange(scene, now)` returns `0` while any slot is mid-transition (or always with `kenBurns` on). Otherwise it returns the time until the next transition starts, or `null` if nothing will ever change (fewer than two items and no Ken Burns). Hosts run a frame loop only while it's `0`, and otherwise sleep until the next change.
+- **Live video.** A slot is a shader filling a shaped outline, so a video in a slot can't be a `PlayerView` the way a `video` layer is: its frames have to arrive as bitmaps. `CollageVideoFrames` keeps players for exactly the URIs the host passes to `update`, which are `CollagePlan.liveVideoUris(scene, now)` (videos on screen or mid-transition, in layers with `playVideos` on), and pauses them all when the host says it isn't visible. It hands frames to the renderer through `AssetSource.liveFrame`: the host wraps its asset source with `over(...)` and redraws on `onFrame`. Those frames may be hardware bitmaps, so they're used only on hardware-accelerated canvases. Software canvases, and layers with `playVideos: false`, show the poster frame.
+- **Stills settle.** PNG export, "set as static wallpaper", the home-screen widget and the wallpaper's static mode all draw `CollagePlan.forStill(scene)`: every transition becomes a cut, with Ken Burns and live video off. Which photo is where is unchanged, but a still can never freeze a half-pushed tile or an edge-on flip.
+- **The wallpaper surface stays switchable.** On API 29+ the live wallpaper draws every canvas scene through its own `HardwareRenderer` rather than `lockCanvas`/`lockHardwareCanvas`, both of which commit the surface to their producer for the engine's life. Destroying the renderer disconnects it, so switching the home scene from a collage back to a video background still gets the GL video path (before, the video was left as a still poster until the wallpaper was re-applied). The renderer is stopped, and GIF animation with it, whenever the wallpaper is hidden.
+
 ---
 
 ## 7. Suggested Repo Structure
@@ -165,6 +316,7 @@ Higher `z` renders in front. `gridSnapped` is editor metadata only — it never 
 layerlock/
 ├── app/
 ├── core-canvas/          # shared scene renderer — the heart of the app
+│   └── …/canvas/collage/ # collage slot geometry, timeline, transitions, video frames (§6)
 ├── wallpaper-service/    # WallpaperService implementation
 ├── lockscreen/           # setShowWhenLocked-based lock UI
 ├── widgets-glance/       # Jetpack Glance home-screen widgets

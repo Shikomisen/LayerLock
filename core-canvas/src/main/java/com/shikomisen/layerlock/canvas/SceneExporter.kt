@@ -10,6 +10,7 @@ import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
 import androidx.core.content.FileProvider
+import com.shikomisen.layerlock.canvas.collage.CollagePlan
 import com.shikomisen.layerlock.scene.Scene
 import com.shikomisen.layerlock.scene.ScreenTarget
 import kotlinx.coroutines.Dispatchers
@@ -29,6 +30,11 @@ class SceneExporter(private val context: Context) {
      *
      * Video layers export their poster frame, which is the only sensible still representation of a
      * moving layer — and the reason [SceneAssets] decodes one for every video source.
+     *
+     * Collages cut rather than animate ([CollagePlan.forStill]). Drawn with their real transitions
+     * at an arbitrary instant, the default mosaic has some slot mid-transition about half the time,
+     * and the image would keep that half-pushed tile or edge-on flip for good. With cuts every slot
+     * shows a whole photo, the same one the editor shows at that moment.
      */
     suspend fun render(
         scene: Scene,
@@ -45,7 +51,7 @@ class SceneExporter(private val context: Context) {
         val canvas = Canvas(bitmap)
         SceneCanvasRenderer().draw(
             canvas = canvas,
-            scene = scene,
+            scene = CollagePlan.forStill(scene),
             viewWidth = scene.canvas.width.toFloat(),
             viewHeight = scene.canvas.height.toFloat(),
             frame = SceneCanvasRenderer.Frame(

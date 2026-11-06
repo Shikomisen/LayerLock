@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.dp
 import com.shikomisen.layerlock.canvas.ClockFormatter
 import com.shikomisen.layerlock.canvas.FontCatalog
 import com.shikomisen.layerlock.scene.ClockLayer
+import com.shikomisen.layerlock.scene.CollageLayer
 import com.shikomisen.layerlock.scene.ColorSpec
 import com.shikomisen.layerlock.scene.CutoutLayer
 import com.shikomisen.layerlock.scene.DateLayer
@@ -95,6 +96,7 @@ fun InspectorPanel(
     onWidgetKind: (WidgetKind) -> Unit,
     onGenerateCutout: () -> Unit,
     onPanel: ((Layer) -> Layer) -> Unit,
+    collage: CollageActions,
     onBringToFront: () -> Unit,
     onSendToBack: () -> Unit,
     modifier: Modifier = Modifier,
@@ -275,6 +277,13 @@ fun InspectorPanel(
                 }
                 TypographyControls(layer.style, isPro, onStyle)
             }
+
+            is CollageLayer -> CollageInspector(
+                layer = layer,
+                isPro = isPro,
+                actions = collage,
+                onGestureStart = onGestureStart,
+            )
 
             else -> Unit
         }

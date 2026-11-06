@@ -162,6 +162,35 @@ fun EditorScreen(
         picker.launch(PickVisualMediaRequest(target.mediaType))
     }
 
+    // A launcher of its own because it returns a list, with its own pending target because the same
+    // pick either starts a collage or adds to one. The contract's default limit is the platform's own
+    // maximum (`MediaStore.getPickImagesMaxLimit()` on the system picker, none on the fallback), and
+    // a larger number would make the system picker refuse to open.
+    var pendingCollagePick by remember { mutableStateOf<CollagePick?>(null) }
+    val collagePicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickMultipleVisualMedia(),
+    ) { uris ->
+        val target = pendingCollagePick
+        pendingCollagePick = null
+        if (uris.isEmpty() || target == null) return@rememberLauncherForActivityResult
+
+        when (target) {
+            CollagePick.New -> viewModel.addCollage(uris)
+            is CollagePick.AddTo -> viewModel.addCollageItems(target.layerId, uris)
+        }
+    }
+
+    fun launchCollagePick(target: CollagePick) {
+        pendingCollagePick = target
+        // Video items are Pro, like video layers, so free users are only offered photos.
+        val mediaType = if (state.isPro) {
+            ActivityResultContracts.PickVisualMedia.ImageAndVideo
+        } else {
+            ActivityResultContracts.PickVisualMedia.ImageOnly
+        }
+        collagePicker.launch(PickVisualMediaRequest(mediaType))
+    }
+
     LaunchedEffect(Unit) {
         viewModel.events.collect { event ->
             when (event) {
@@ -415,6 +444,25 @@ fun EditorScreen(
                         onPanel = { transform ->
                             state.selectedLayerId?.let { viewModel.updatePanel(it, transform) }
                         },
+                        collage = CollageActions(
+                            update = { transform ->
+                                state.selectedLayerId?.let { viewModel.updateCollage(it, transform = transform) }
+                            },
+                            slide = { transform ->
+                                state.selectedLayerId?.let {
+                                    viewModel.updateCollage(it, recordUndo = false, transform = transform)
+                                }
+                            },
+                            addPhotos = {
+                                state.selectedLayerId?.let { launchCollagePick(CollagePick.AddTo(it)) }
+                            },
+                            removeItem = { index ->
+                                state.selectedLayerId?.let { viewModel.removeCollageItem(it, index) }
+                            },
+                            moveItem = { from, to ->
+                                state.selectedLayerId?.let { viewModel.moveCollageItem(it, from, to) }
+                            },
+                        ),
                         onBringToFront = viewModel::bringSelectedToFront,
                         onSendToBack = viewModel::sendSelectedToBack,
                         modifier = Modifier.fillMaxSize(),
@@ -478,6 +526,9 @@ fun EditorScreen(
                         AddLayerChoice.DATE -> viewModel.addDate()
                         AddLayerChoice.TEXT -> viewModel.addText()
                         AddLayerChoice.PHOTO -> launchPick(PickTarget.LAYER_IMAGE)
+                        AddLayerChoice.COLLAGE -> {
+                            if (viewModel.checkLayerBudget()) launchCollagePick(CollagePick.New)
+                        }
                         AddLayerChoice.VIDEO -> launchPick(PickTarget.LAYER_VIDEO)
                         AddLayerChoice.GIF -> launchPick(PickTarget.LAYER_GIF)
                         AddLayerChoice.CUTOUT -> launchPick(PickTarget.LAYER_CUTOUT)
@@ -689,6 +740,12 @@ private enum class PickTarget(val mediaType: ActivityResultContracts.PickVisualM
     LAYER_VIDEO(ActivityResultContracts.PickVisualMedia.VideoOnly),
     LAYER_GIF(ActivityResultContracts.PickVisualMedia.SingleMimeType("image/gif")),
     LAYER_CUTOUT(ActivityResultContracts.PickVisualMedia.ImageOnly),
+}
+
+/** What a collage pick is for: a new collage, or more photos for the one with this id. */
+private sealed interface CollagePick {
+    data object New : CollagePick
+    data class AddTo(val layerId: String) : CollagePick
 }
 
 private val EDITOR_TABS = listOf("Layers", "Style", "Background")

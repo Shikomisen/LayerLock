@@ -22,6 +22,11 @@ data class Scene(
     val target: ScreenTarget = ScreenTarget.LOCK,
     val canvas: CanvasSize = CanvasSize(),
     val background: Background = Background(),
+    /**
+     * Read leniently: a layer this build cannot decode, such as a type added by a newer build, is left
+     * out rather than failing the whole scene. Written as the plain list. See [LenientListSerializer].
+     */
+    @Serializable(with = LenientLayerListSerializer::class)
     val layers: List<Layer> = emptyList(),
     /** Editor-only: spacing of the snap grid, in canvas px. Never affects rendering. */
     val gridSize: Int = DEFAULT_GRID_SIZE,
@@ -33,7 +38,7 @@ data class Scene(
     /** True when anything in the scene needs a continuously repainting surface. */
     val isAnimated: Boolean
         get() = background.type == BackgroundType.VIDEO ||
-            layers.any { it is VideoLayer || it is GifLayer || it is ClockLayer }
+            layers.any { it is VideoLayer || it is GifLayer || it is ClockLayer || it is CollageLayer }
 
     companion object {
         const val DEFAULT_GRID_SIZE = 48
@@ -402,8 +407,14 @@ data class NowPlayingLayer(
     override val displayName: String get() = "Now playing"
 }
 
-/** Layers that lay their content out inside a box of their own rather than being drawn and scaled. */
+/** The lock screen's interactive panels: notification list and now playing. */
 val Layer.isPanel: Boolean get() = this is NotificationListLayer || this is NowPlayingLayer
+
+/**
+ * Layers that lay their content out inside a box of their own rather than being drawn and scaled:
+ * the panels, and the collage. Stretching one grows its box and the content reflows into it.
+ */
+val Layer.isBoxed: Boolean get() = isPanel || this is CollageLayer
 
 /**
  * Layers drawn only on the custom lock screen: never on the home-screen wallpaper, home-screen

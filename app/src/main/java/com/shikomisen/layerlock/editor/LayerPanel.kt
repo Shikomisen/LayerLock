@@ -39,6 +39,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.shikomisen.layerlock.scene.CollageLayer
 import com.shikomisen.layerlock.scene.Layer
 import com.shikomisen.layerlock.scene.Scene
 import com.shikomisen.layerlock.scene.isLockScreenOnly
@@ -206,7 +207,9 @@ private fun LayerRow(
                     maxLines = 1,
                 )
                 Text(
-                    text = "z ${layer.z}${if (layer.gridSnapped) " · snapped" else ""}",
+                    text = "z ${layer.z}${if (layer.gridSnapped) " · snapped" else ""}" +
+                        // Every collage is called "Collage", so its size is what tells two apart.
+                        if (layer is CollageLayer) " · ${collageCount(layer.items.size)}" else "",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -260,5 +263,7 @@ private fun EmptyLayers(onAddLayer: () -> Unit) {
         )
     }
 }
+
+private fun collageCount(items: Int) = if (items == 1) "1 photo" else "$items photos"
 
 private val ROW_HEIGHT = 64.dp

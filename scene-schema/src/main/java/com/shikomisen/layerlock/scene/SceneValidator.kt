@@ -47,6 +47,18 @@ object SceneValidator {
             if (layer.sourceUriOrNull?.isBlank() == true) {
                 add(Issue("$prefix.sourceUri", "${layer.displayName} layer needs a media source"))
             }
+            if (layer is CollageLayer) {
+                if (layer.items.any { it.uri.isBlank() }) {
+                    add(Issue("$prefix.items", "Every collage item needs a media source"))
+                }
+                if (layer.holdSeconds <= 0f) add(Issue("$prefix.holdSeconds", "Hold time must be positive"))
+                if (layer.transitionMillis < 0) {
+                    add(Issue("$prefix.transitionMillis", "Transition length must not be negative"))
+                }
+                if (layer.width <= 0f || layer.height <= 0f) {
+                    add(Issue("$prefix.size", "A collage needs a positive width and height"))
+                }
+            }
             layer.textStyle?.let { style ->
                 if (style.fontSize <= 0f) add(Issue("$prefix.style.fontSize", "Font size must be positive"))
                 if (style.weight !in 100..900) {
@@ -68,14 +80,15 @@ object SceneValidator {
             val id = generateSequence(layer.id.ifBlank { "layer" }) { "${it}-copy" }
                 .first { seenIds.add(it) }
             val repaired = if (id == layer.id) layer else layer.withId(id)
-            repaired
-                .withOpacity(repaired.opacity.coerceIn(0f, 1f))
+            val clamped = if (repaired is CollageLayer) repaired.sanitised() else repaired
+            clamped
+                .withOpacity(clamped.opacity.coerceIn(0f, 1f))
                 .withTransform(
-                    repaired.transform.copy(
-                        scale = repaired.transform.scale.coerceIn(SceneOps.MIN_SCALE, SceneOps.MAX_SCALE),
-                        stretchX = repaired.transform.stretchX
+                    clamped.transform.copy(
+                        scale = clamped.transform.scale.coerceIn(SceneOps.MIN_SCALE, SceneOps.MAX_SCALE),
+                        stretchX = clamped.transform.stretchX
                             .coerceIn(SceneOps.MIN_STRETCH, SceneOps.MAX_STRETCH),
-                        stretchY = repaired.transform.stretchY
+                        stretchY = clamped.transform.stretchY
                             .coerceIn(SceneOps.MIN_STRETCH, SceneOps.MAX_STRETCH),
                     ),
                 )
@@ -103,6 +116,20 @@ object SceneValidator {
     }
 }
 
+/** Collage numbers pulled back into the ranges the renderer and the editor's sliders work in. */
+internal fun CollageLayer.sanitised(): CollageLayer = copy(
+    width = width.coerceAtLeast(1f),
+    height = height.coerceAtLeast(1f),
+    items = items.filter { it.uri.isNotBlank() }.map {
+        it.copy(focusX = it.focusX.coerceIn(0f, 1f), focusY = it.focusY.coerceIn(0f, 1f))
+    },
+    gap = gap.coerceIn(0f, SceneOps.MAX_COLLAGE_GAP),
+    cornerRadius = cornerRadius.coerceIn(0f, SceneOps.MAX_COLLAGE_CORNER),
+    holdSeconds = holdSeconds.coerceIn(SceneOps.MIN_COLLAGE_HOLD_SECONDS, SceneOps.MAX_COLLAGE_HOLD_SECONDS),
+    transitionMillis = transitionMillis.coerceIn(0, SceneOps.MAX_COLLAGE_TRANSITION_MILLIS),
+    dim = dim.coerceIn(0f, 1f),
+)
+
 internal fun Layer.withId(id: String): Layer = when (this) {
     is ClockLayer -> copy(id = id)
     is DateLayer -> copy(id = id)
@@ -114,4 +141,5 @@ internal fun Layer.withId(id: String): Layer = when (this) {
     is WidgetLayer -> copy(id = id)
     is NotificationListLayer -> copy(id = id)
     is NowPlayingLayer -> copy(id = id)
+    is CollageLayer -> copy(id = id)
 }

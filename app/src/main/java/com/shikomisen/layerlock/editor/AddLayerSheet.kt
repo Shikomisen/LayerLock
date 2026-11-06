@@ -30,6 +30,8 @@ enum class AddLayerChoice(
     DATE("Date", "Today's date, formatted how you want"),
     TEXT("Text", "Any words — a name, a quote, a label"),
     PHOTO("Photo", "A still image, sticker or logo"),
+    // Not Pro itself: only its video items are, and the picker leaves those out for free users.
+    COLLAGE("Collage", "A mosaic of as many photos as you like, always changing"),
     VIDEO("Video", "A looping clip that sits above the background", requiresPro = true),
     GIF("GIF", "An animated GIF layer", requiresPro = true),
     CUTOUT("Cutout", "Cut a person out of a photo for a depth effect", requiresPro = true),

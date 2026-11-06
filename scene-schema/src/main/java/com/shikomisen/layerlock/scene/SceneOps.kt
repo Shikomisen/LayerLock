@@ -167,6 +167,13 @@ object SceneOps {
         return replaceLayer(scene, layer.withTransform(transform))
     }
 
+    /** Collage bounds, shared by the validator and the editor's sliders. */
+    const val MAX_COLLAGE_GAP = 120f
+    const val MAX_COLLAGE_CORNER = 200f
+    const val MIN_COLLAGE_HOLD_SECONDS = 0.5f
+    const val MAX_COLLAGE_HOLD_SECONDS = 600f
+    const val MAX_COLLAGE_TRANSITION_MILLIS = 5_000
+
     /** How far past the canvas edge a layer's centre may sit before it stops being draggable. */
     private const val OFF_CANVAS_SLACK = 200f
 }
@@ -183,6 +190,7 @@ fun Layer.withZ(z: Int): Layer = when (this) {
     is WidgetLayer -> copy(z = z)
     is NotificationListLayer -> copy(z = z)
     is NowPlayingLayer -> copy(z = z)
+    is CollageLayer -> copy(z = z)
 }
 
 fun Layer.withTransform(transform: Transform): Layer = when (this) {
@@ -196,6 +204,7 @@ fun Layer.withTransform(transform: Transform): Layer = when (this) {
     is WidgetLayer -> copy(transform = transform)
     is NotificationListLayer -> copy(transform = transform)
     is NowPlayingLayer -> copy(transform = transform)
+    is CollageLayer -> copy(transform = transform)
 }
 
 fun Layer.withGridSnapped(gridSnapped: Boolean): Layer = when (this) {
@@ -209,6 +218,7 @@ fun Layer.withGridSnapped(gridSnapped: Boolean): Layer = when (this) {
     is WidgetLayer -> copy(gridSnapped = gridSnapped)
     is NotificationListLayer -> copy(gridSnapped = gridSnapped)
     is NowPlayingLayer -> copy(gridSnapped = gridSnapped)
+    is CollageLayer -> copy(gridSnapped = gridSnapped)
 }
 
 fun Layer.withVisible(visible: Boolean): Layer = when (this) {
@@ -222,6 +232,7 @@ fun Layer.withVisible(visible: Boolean): Layer = when (this) {
     is WidgetLayer -> copy(visible = visible)
     is NotificationListLayer -> copy(visible = visible)
     is NowPlayingLayer -> copy(visible = visible)
+    is CollageLayer -> copy(visible = visible)
 }
 
 fun Layer.withOpacity(opacity: Float): Layer {
@@ -237,6 +248,7 @@ fun Layer.withOpacity(opacity: Float): Layer {
         is WidgetLayer -> copy(opacity = value)
         is NotificationListLayer -> copy(opacity = value)
         is NowPlayingLayer -> copy(opacity = value)
+        is CollageLayer -> copy(opacity = value)
     }
 }
 
@@ -270,4 +282,25 @@ val Layer.sourceUriOrNull: String?
         is GifLayer -> sourceUri
         is CutoutLayer -> cutoutUri ?: sourceUri
         else -> null
+    }
+
+/**
+ * Every media source a layer draws from — one for most media layers, any number for a collage.
+ *
+ * Anything that decides whether a file is still in use (cleaning up imported media, checking a scene
+ * still resolves) has to go through this rather than [sourceUriOrNull], or a collage's photos would
+ * look unreferenced.
+ */
+val Layer.mediaUris: List<String>
+    get() = when (this) {
+        is CollageLayer -> items.map { it.uri }
+        is CutoutLayer -> listOfNotNull(sourceUri, cutoutUri)
+        else -> listOfNotNull(sourceUriOrNull)
+    }
+
+/** Every media source a scene draws from, background included. */
+val Scene.mediaUris: Set<String>
+    get() = buildSet {
+        background.sourceUri?.takeIf { it.isNotBlank() }?.let(::add)
+        layers.forEach { addAll(it.mediaUris) }
     }

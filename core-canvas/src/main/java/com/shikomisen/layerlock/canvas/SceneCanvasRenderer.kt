@@ -10,9 +10,11 @@ import android.graphics.PathEffect
 import android.graphics.DashPathEffect
 import android.graphics.RectF
 import android.graphics.Shader
+import com.shikomisen.layerlock.canvas.collage.CollageRenderer
 import com.shikomisen.layerlock.scene.Background
 import com.shikomisen.layerlock.scene.BackgroundType
 import com.shikomisen.layerlock.scene.ClockLayer
+import com.shikomisen.layerlock.scene.CollageLayer
 import com.shikomisen.layerlock.scene.ColorSpec
 import com.shikomisen.layerlock.scene.CutoutLayer
 import com.shikomisen.layerlock.scene.DateLayer
@@ -27,8 +29,8 @@ import com.shikomisen.layerlock.scene.TextLayer
 import com.shikomisen.layerlock.scene.VideoLayer
 import com.shikomisen.layerlock.scene.WidgetKind
 import com.shikomisen.layerlock.scene.WidgetLayer
+import com.shikomisen.layerlock.scene.isBoxed
 import com.shikomisen.layerlock.scene.isLockScreenOnly
-import com.shikomisen.layerlock.scene.isPanel
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
@@ -53,6 +55,7 @@ class SceneCanvasRenderer {
     private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val scratchRect = RectF()
     private val scratchPath = Path()
+    private val collageRenderer = CollageRenderer()
 
     /** Everything a single frame needs that is not part of the scene itself. */
     data class Frame(
@@ -224,9 +227,10 @@ class SceneCanvasRenderer {
         val save = canvas.save()
         canvas.translate(layer.transform.x, layer.transform.y)
         canvas.rotate(layer.transform.rotation)
-        if (layer.isPanel) {
-            // Panels lay out inside a box that already includes the stretch, so they scale
-            // uniformly: resizing a list reflows it instead of squashing its text.
+        if (layer.isBoxed) {
+            // Panels and collages lay out inside a box that already includes the stretch, so they
+            // scale uniformly: resizing a list reflows it instead of squashing its text, and
+            // resizing a collage reflows its slots instead of distorting its photos.
             canvas.scale(layer.transform.scale, layer.transform.scale)
             canvas.translate(-Panels.boxWidth(layer) / 2f, -Panels.boxHeight(layer) / 2f)
         } else {
@@ -295,6 +299,14 @@ class SceneCanvasRenderer {
                 layer = layer,
                 media = frame.widgets.media,
                 interaction = frame.panels,
+            )
+
+            is CollageLayer -> collageRenderer.draw(
+                canvas = canvas,
+                layer = layer,
+                timeMillis = frame.timeMillis,
+                assets = frame.assets,
+                inEditor = frame.editor != null,
             )
         }
 

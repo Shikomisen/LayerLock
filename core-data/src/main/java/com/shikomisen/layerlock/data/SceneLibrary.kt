@@ -1,5 +1,6 @@
 package com.shikomisen.layerlock.data
 
+import com.shikomisen.layerlock.scene.LenientListSerializer
 import com.shikomisen.layerlock.scene.Scene
 import kotlinx.serialization.Serializable
 
@@ -12,6 +13,12 @@ import kotlinx.serialization.Serializable
  */
 @Serializable
 data class SceneLibrary(
+    /**
+     * Read leniently, so a scene this build cannot decode costs that scene rather than the library:
+     * a failed library decode is treated as corruption, and the store replaces the file with an empty
+     * library. Written as the plain list. See [LenientListSerializer].
+     */
+    @Serializable(with = SceneListSerializer::class)
     val scenes: List<Scene> = emptyList(),
     val activeLockSceneId: String? = null,
     val activeHomeSceneId: String? = null,
@@ -27,3 +34,6 @@ data class SceneLibrary(
         const val CURRENT_SCHEMA_VERSION = 1
     }
 }
+
+/** [SceneLibrary.scenes]: one unreadable scene is left out and the rest still load. */
+internal object SceneListSerializer : LenientListSerializer<Scene>(Scene.serializer())

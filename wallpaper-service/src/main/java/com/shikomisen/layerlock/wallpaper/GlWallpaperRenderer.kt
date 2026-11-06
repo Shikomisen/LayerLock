@@ -28,8 +28,15 @@ import kotlin.math.sin
  * the video is drawn as a full-screen quad from a `SurfaceTexture`, and everything the shared canvas
  * renderer produces is uploaded as a single premultiplied RGBA texture and blended over the top.
  *
- * Scenes with no video background never touch this class — [SceneWallpaperEngine] uses a plain
- * `lockCanvas` path for those, which is both simpler and cheaper.
+ * Scenes with no video background never touch this class — [SceneWallpaperEngine] draws those
+ * straight onto a canvas (`lockCanvas`, or `lockHardwareCanvas` for a collage), which is both simpler
+ * and cheaper. Its window surface is the one producer that can be handed back, so [release] is what
+ * lets a surface go from a video scene to a canvas one; the reverse needs a surface no canvas has
+ * touched (see `CanvasProducer`).
+ *
+ * The overlay is uploaded from a software bitmap, so a collage over a video background shows its
+ * videos' posters, and its transitions are animated by re-uploading the overlay on each video frame
+ * while a slot is mid-transition — never through a hold.
  */
 internal class GlWallpaperRenderer(
     private val surface: Surface,
@@ -169,7 +176,10 @@ internal class GlWallpaperRenderer(
             eglSurface != EGL14.EGL_NO_SURFACE &&
             EGL14.eglMakeCurrent(display, eglSurface, eglSurface, context)
 
-    /** Uploads a newly rendered overlay. Call only when the canvas content actually changed. */
+    /**
+     * Uploads a newly rendered overlay. Call only when the canvas content actually changed — every
+     * frame of a collage transition does, but nothing in a hold or between clock ticks.
+     */
     fun setOverlay(bitmap: Bitmap?) {
         if (!isReady) return
         if (bitmap == null) {

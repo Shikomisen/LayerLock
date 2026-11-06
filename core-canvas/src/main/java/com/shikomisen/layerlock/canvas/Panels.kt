@@ -138,16 +138,21 @@ data class PanelHit(
 
 object Panels {
 
-    /** The box a panel lays its content out in: its own size, grown by any edge-handle stretch. */
+    /**
+     * The box a panel (or collage) lays its content out in: its own size, grown by any edge-handle
+     * stretch.
+     */
     fun boxWidth(layer: Layer): Float = when (layer) {
         is NotificationListLayer -> layer.width * layer.transform.stretchX
         is NowPlayingLayer -> layer.width * layer.transform.stretchX
+        is com.shikomisen.layerlock.scene.CollageLayer -> layer.width * layer.transform.stretchX
         else -> 0f
     }
 
     fun boxHeight(layer: Layer): Float = when (layer) {
         is NotificationListLayer -> layer.height * layer.transform.stretchY
         is NowPlayingLayer -> layer.height * layer.transform.stretchY
+        is com.shikomisen.layerlock.scene.CollageLayer -> layer.height * layer.transform.stretchY
         else -> 0f
     }
 

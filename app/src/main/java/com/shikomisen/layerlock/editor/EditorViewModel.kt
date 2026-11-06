@@ -23,6 +23,10 @@ import com.shikomisen.layerlock.data.pro.ProFeature
 import com.shikomisen.layerlock.scene.Background
 import com.shikomisen.layerlock.scene.BackgroundType
 import com.shikomisen.layerlock.scene.ClockLayer
+import com.shikomisen.layerlock.scene.CollageItem
+import com.shikomisen.layerlock.scene.CollageLayer
+import com.shikomisen.layerlock.scene.CollageMediaKind
+import com.shikomisen.layerlock.scene.CollageTransition
 import com.shikomisen.layerlock.scene.CutoutLayer
 import com.shikomisen.layerlock.scene.DateLayer
 import com.shikomisen.layerlock.scene.GifLayer
@@ -46,12 +50,21 @@ import com.shikomisen.layerlock.scene.withOpacity
 import com.shikomisen.layerlock.scene.withTextStyle
 import com.shikomisen.layerlock.scene.withTransform
 import com.shikomisen.layerlock.scene.withVisible
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
 import java.util.UUID
 
 /**
@@ -551,6 +564,15 @@ class EditorViewModel(
             }
 
             val uri = imported.getOrThrow()
+            // The budget again, as in addCollage: the import can take a while (a cloud photo
+            // downloads first), and layers added meanwhile count too.
+            val current = _uiState.value.scene
+            if (current == null || !entitlements.canAddLayer(current.layers.size)) {
+                discardCopies(listOf(uri))
+                if (current != null) _events.send(EditorEvent.RequiresPro(ProFeature.UNLIMITED_LAYERS))
+                return@launch
+            }
+
             val transform = centreOf(scene)
             val layer: Layer = when (kind) {
                 MediaLayerKind.IMAGE -> ImageLayer(newLayerId(), transform = transform, sourceUri = uri)
@@ -621,6 +643,235 @@ class EditorViewModel(
         viewModelScope.launch { _events.send(EditorEvent.RequiresPro(ProFeature.UNLIMITED_LAYERS)) }
         return false
     }
+
+    // -- Collage ------------------------------------------------------------------------------
+
+    /**
+     * Whether one more layer fits the free tier's budget, asking for Pro if not.
+     *
+     * The editor checks this before opening the collage picker, not just after: a collage is picked
+     * dozens of photos at a time, and choosing forty only to be told the scene is full wastes all of
+     * that effort.
+     */
+    fun checkLayerBudget(): Boolean {
+        val scene = _uiState.value.scene ?: return false
+        return requireLayerBudget(scene)
+    }
+
+    /**
+     * Starts a collage from the photos and videos picked in one go.
+     *
+     * It fills the canvas and goes behind everything else: a collage is a backdrop, and the clock has
+     * to stay on top of it. Adding it and sending it back are a single edit, so they undo together.
+     */
+    fun addCollage(pickedUris: List<Uri>) {
+        val scene = _uiState.value.scene ?: return
+        // Checked up front so a full scene is turned away before the copying starts...
+        if (pickedUris.isEmpty() || !requireLayerBudget(scene)) return
+
+        viewModelScope.launch {
+            val imported = importCollageItems(pickedUris)
+            if (imported.items.isEmpty()) {
+                imported.summary?.let { _events.send(EditorEvent.Message(it)) }
+                return@launch
+            }
+
+            // ...and again now, because a big import takes long enough for the user to add other
+            // layers meanwhile, and the up-front check knew nothing of those: a free scene at four of
+            // five layers could take a text layer during the import and then the collage too. No
+            // suspension between this check and the insert, so nothing can slip in between them.
+            val current = _uiState.value.scene
+            if (current == null || !entitlements.canAddLayer(current.layers.size)) {
+                discardCopies(imported.items.map { it.uri })
+                if (current != null) _events.send(EditorEvent.RequiresPro(ProFeature.UNLIMITED_LAYERS))
+                return@launch
+            }
+
+            val id = newLayerId()
+            mutate { latest ->
+                val layer = CollageLayer(
+                    id = id,
+                    transform = centreOf(latest),
+                    width = latest.canvas.width.toFloat(),
+                    height = latest.canvas.height.toFloat(),
+                    items = imported.items,
+                )
+                SceneOps.sendToBack(SceneOps.addLayer(latest, layer), id)
+            }
+            select(id)
+            imported.summary?.let { _events.send(EditorEvent.Message(it)) }
+        }
+    }
+
+    /** Appends picked photos and videos to an existing collage, as one undo step. */
+    fun addCollageItems(layerId: String, pickedUris: List<Uri>) {
+        if (pickedUris.isEmpty()) return
+        viewModelScope.launch {
+            val imported = importCollageItems(pickedUris)
+            if (imported.items.isEmpty()) {
+                imported.summary?.let { _events.send(EditorEvent.Message(it)) }
+                return@launch
+            }
+
+            // The collage can be deleted, or undone out of existence, while its photos copy. Then
+            // there is nothing to add them to — updateCollage would quietly change nothing — and the
+            // copies would sit on disk with no scene to clean them up, under an "Added 12 photos".
+            val target = _uiState.value.scene?.let { SceneOps.findLayer(it, layerId) as? CollageLayer }
+            if (target == null) {
+                discardCopies(imported.items.map { it.uri })
+                _events.send(EditorEvent.Message("That collage was removed, so nothing was added"))
+                return@launch
+            }
+
+            updateCollage(layerId) { it.copy(items = it.items + imported.items) }
+            imported.summary?.let { _events.send(EditorEvent.Message(it)) }
+        }
+    }
+
+    /**
+     * Edits a collage's own settings.
+     *
+     * [recordUndo] is false for slider drags. The inspector calls [gestureStart] as a drag begins,
+     * which has already taken the undo step, so a whole drag undoes in one go like the other sliders.
+     */
+    fun updateCollage(
+        layerId: String,
+        recordUndo: Boolean = true,
+        transform: (CollageLayer) -> CollageLayer,
+    ) {
+        mutate(recordUndo = recordUndo) { scene ->
+            val layer = SceneOps.findLayer(scene, layerId) as? CollageLayer ?: return@mutate scene
+            SceneOps.replaceLayer(scene, transform(layer).withinEditorBounds())
+        }
+    }
+
+    fun removeCollageItem(layerId: String, index: Int) = updateCollage(layerId) { layer ->
+        if (index !in layer.items.indices) {
+            layer
+        } else {
+            layer.copy(items = layer.items.toMutableList().apply { removeAt(index) })
+        }
+    }
+
+    /** Moves one item along the collage's list, which is the order "In order" plays them in. */
+    fun moveCollageItem(layerId: String, fromIndex: Int, toIndex: Int) = updateCollage(layerId) { layer ->
+        if (fromIndex !in layer.items.indices || toIndex !in layer.items.indices) {
+            layer
+        } else {
+            layer.copy(items = layer.items.toMutableList().apply { add(toIndex, removeAt(fromIndex)) })
+        }
+    }
+
+    /**
+     * Copies picked media into app storage for a collage, a few files at a time, with progress in
+     * [EditorUiState.busy]. Returns what imported, in pick order, and the summary snackbar for the
+     * caller to show once the items are actually in the scene: an "Added 12 photos" followed by
+     * "that collage was removed" would be a lie and then a correction.
+     *
+     * Each item's kind comes from its mime type, read up front while the picker's grant is still
+     * good. Videos are Pro, like video layers: the picker only offers them to Pro users, and any that
+     * arrive anyway (a fallback picker may ignore the filter) are left out here rather than trusted.
+     *
+     * If the import is cancelled (the editor closes part way through), the copies made so far are
+     * deleted again: no scene has them yet, so nothing else ever would.
+     */
+    private suspend fun importCollageItems(pickedUris: List<Uri>): CollageImport {
+        val picked = withContext(Dispatchers.IO) { pickedUris.map { it to mediaImporter.collageKindOf(it) } }
+        val allowed = if (_uiState.value.isPro) {
+            picked
+        } else {
+            picked.filter { (_, kind) -> kind != CollageMediaKind.VIDEO }
+        }
+        val skippedVideos = picked.size - allowed.size
+
+        if (allowed.isEmpty()) {
+            if (skippedVideos > 0) _events.send(EditorEvent.RequiresPro(ProFeature.VIDEO_LAYERS))
+            return CollageImport(emptyList(), summary = null)
+        }
+
+        val total = allowed.size
+        var done = 0
+        fun showProgress() {
+            _uiState.value = _uiState.value.copy(
+                busy = if (total == 1) "Importing…" else "Importing $done of $total…",
+            )
+        }
+        showProgress()
+
+        // Each copy is I/O-bound, so a few at once gets through a big pick much sooner; many more
+        // would only contend for the same storage. `done` and `copied` are only touched back on the
+        // main thread.
+        val permits = Semaphore(IMPORT_PARALLELISM)
+        val copied = mutableListOf<String>()
+        val imported = try {
+            coroutineScope {
+                allowed.map { (uri, kind) ->
+                    async {
+                        val copy = permits.withPermit { mediaImporter.import(uri) }.getOrNull()
+                        if (copy != null) copied += copy
+                        done++
+                        showProgress()
+                        copy?.let { CollageItem(uri = it, kind = kind) }
+                    }
+                }.awaitAll()
+            }
+        } catch (cancelled: CancellationException) {
+            discardCopies(copied)
+            throw cancelled
+        }
+        _uiState.value = _uiState.value.copy(busy = null)
+
+        val items = imported.filterNotNull()
+        return CollageImport(items, importSummary(items, failed = total - items.size, skippedVideos))
+    }
+
+    /** What [importCollageItems] copied, and the snackbar that says so (null when there is none to show). */
+    private class CollageImport(val items: List<CollageItem>, val summary: String?)
+
+    /**
+     * Deletes copies made for an edit that never reached the scene: a cancelled import, a layer the
+     * budget no longer has room for, a collage that went away meanwhile. They are in no scene and in
+     * no undo step, so nothing else refers to them; [MediaImporter.delete] refuses anything it does
+     * not own regardless. Finishes even if the editor is closing.
+     */
+    private suspend fun discardCopies(uris: List<String>) = withContext(NonCancellable) {
+        uris.forEach { mediaImporter.delete(it) }
+    }
+
+    private fun importSummary(items: List<CollageItem>, failed: Int, skippedVideos: Int): String {
+        val videos = items.count { it.kind == CollageMediaKind.VIDEO }
+        val photos = items.size - videos
+        val added = listOfNotNull(
+            photos.takeIf { it > 0 }?.let { countOf(it, "photo") },
+            videos.takeIf { it > 0 }?.let { countOf(it, "video") },
+        )
+        return buildList {
+            add(if (added.isEmpty()) "Couldn't import those files" else "Added ${added.joinToString(" and ")}")
+            if (failed > 0 && added.isNotEmpty()) add("${countOf(failed, "file")} couldn't be imported")
+            if (skippedVideos > 0) {
+                add("Videos need Pro, so ${if (skippedVideos == 1) "1 was" else "$skippedVideos were"} left out")
+            }
+        }.joinToString(". ")
+    }
+
+    private fun countOf(count: Int, noun: String) = if (count == 1) "1 $noun" else "$count ${noun}s"
+
+    /**
+     * Keeps a collage edit inside the ranges the renderer and validator work in, and never without a
+     * transition: the timeline would quietly treat an empty set as crossfade-only, and the inspector
+     * would then show every transition switched off while one was still playing.
+     */
+    private fun CollageLayer.withinEditorBounds(): CollageLayer = copy(
+        gap = gap.coerceIn(0f, SceneOps.MAX_COLLAGE_GAP),
+        cornerRadius = cornerRadius.coerceIn(0f, SceneOps.MAX_COLLAGE_CORNER),
+        holdSeconds = holdSeconds.coerceIn(
+            SceneOps.MIN_COLLAGE_HOLD_SECONDS,
+            SceneOps.MAX_COLLAGE_HOLD_SECONDS,
+        ),
+        transitionMillis = transitionMillis.coerceIn(0, SceneOps.MAX_COLLAGE_TRANSITION_MILLIS),
+        dim = dim.coerceIn(0f, 1f),
+        transitions = transitions.distinct().ifEmpty { listOf(CollageTransition.CROSSFADE) },
+    )
 
     // -- Background ---------------------------------------------------------------------------
 
@@ -861,6 +1112,7 @@ class EditorViewModel(
             is WidgetLayer -> layer.copy(id = id, transform = offset)
             is NotificationListLayer -> layer.copy(id = id, transform = offset)
             is NowPlayingLayer -> layer.copy(id = id, transform = offset)
+            is CollageLayer -> layer.copy(id = id, transform = offset)
         }
     }
 
@@ -870,6 +1122,9 @@ class EditorViewModel(
         private const val UNDO_LIMIT = 50
         private const val ASSET_WAIT_ATTEMPTS = 40
         private const val ASSET_WAIT_INTERVAL_MS = 100L
+
+        /** Collage files copied at once. See `importCollageItems`. */
+        private const val IMPORT_PARALLELISM = 4
 
         fun factory(sceneId: String): ViewModelProvider.Factory = viewModelFactory {
             initializer {

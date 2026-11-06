@@ -4,6 +4,7 @@ import android.graphics.PointF
 import android.graphics.RectF
 import android.util.SizeF
 import com.shikomisen.layerlock.scene.ClockLayer
+import com.shikomisen.layerlock.scene.CollageLayer
 import com.shikomisen.layerlock.scene.CutoutLayer
 import com.shikomisen.layerlock.scene.DateLayer
 import com.shikomisen.layerlock.scene.GifLayer
@@ -73,6 +74,7 @@ object LayerGeometry {
         // A panel's size is its box; stretch then applies through [scaledSize] like any layer's.
         is NotificationListLayer -> SizeF(layer.width, layer.height)
         is NowPlayingLayer -> SizeF(layer.width, layer.height)
+        is CollageLayer -> SizeF(layer.width, layer.height)
     }
 
     fun widgetText(layer: WidgetLayer, widgets: WidgetSnapshot): String {

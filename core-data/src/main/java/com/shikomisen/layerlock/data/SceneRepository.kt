@@ -2,6 +2,8 @@ package com.shikomisen.layerlock.data
 
 import android.content.Context
 import androidx.datastore.core.DataStore
+import com.shikomisen.layerlock.scene.CollageItem
+import com.shikomisen.layerlock.scene.CollageLayouts
 import com.shikomisen.layerlock.scene.Scene
 import com.shikomisen.layerlock.scene.ScenePresets
 import com.shikomisen.layerlock.scene.ScreenTarget
@@ -68,6 +70,21 @@ class SceneRepository(private val store: DataStore<SceneLibrary>) {
 
     suspend fun create(name: String = "Untitled scene"): Scene {
         val scene = ScenePresets.blank(UUID.randomUUID().toString(), name)
+        upsert(scene)
+        return scene
+    }
+
+    /**
+     * Creates a collage scene of [items] and saves it.
+     *
+     * The items must already be in app storage ([MediaImporter]); a scene saved with photo-picker
+     * URIs would go blank as soon as their temporary grant lapsed.
+     */
+    suspend fun createCollage(
+        items: List<CollageItem>,
+        layoutId: String = CollageLayouts.DEFAULT_ID,
+    ): Scene {
+        val scene = ScenePresets.collage(UUID.randomUUID().toString(), items, layoutId)
         upsert(scene)
         return scene
     }

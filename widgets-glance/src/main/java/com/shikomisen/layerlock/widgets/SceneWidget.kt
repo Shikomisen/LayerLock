@@ -23,6 +23,7 @@ import androidx.glance.unit.ColorProvider
 import com.shikomisen.layerlock.canvas.SceneAssets
 import com.shikomisen.layerlock.canvas.SceneCanvasRenderer
 import com.shikomisen.layerlock.canvas.WidgetDataSource
+import com.shikomisen.layerlock.canvas.collage.CollagePlan
 import com.shikomisen.layerlock.data.LayerLockGraph
 import com.shikomisen.layerlock.scene.Scene
 import kotlinx.coroutines.Dispatchers
@@ -50,7 +51,12 @@ class SceneWidget : GlanceAppWidget() {
     override suspend fun provideGlance(context: Context, id: GlanceId) = coroutineScope {
         val repository = LayerLockGraph.sceneRepository(context)
         val library = repository.snapshot()
-        val scene = library.activeHomeScene ?: library.activeLockScene ?: library.scenes.firstOrNull()
+        // A widget is a still that sits on the home screen until the next update, so its collages
+        // cut rather than animate: drawn mid-transition, a slot would stay half-pushed or edge-on
+        // for half an hour. Applied before prepare/isSettled too, so the photos waited for are the
+        // ones drawn.
+        val scene = (library.activeHomeScene ?: library.activeLockScene ?: library.scenes.firstOrNull())
+            ?.let(CollagePlan::forStill)
 
         val widgets = WidgetDataSource(context).current()
         // Scoped to this session, not to a free-standing CoroutineScope. provideGlance runs once per
