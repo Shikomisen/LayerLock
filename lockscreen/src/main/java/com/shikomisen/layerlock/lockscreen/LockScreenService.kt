@@ -90,6 +90,8 @@ class LockScreenService : Service() {
      * and leaves this loop with one thing to wait for.
      */
     private fun showLockScene(attempt: Int = 0) {
+        // The overlay prototype draws the scene itself while it is switched on.
+        if (LockOverlayService.connected) return
         val keyguardManager = getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
         if (keyguardManager.isKeyguardLocked) {
             runCatching { startActivity(LockScreenActivity.intent(this)) }

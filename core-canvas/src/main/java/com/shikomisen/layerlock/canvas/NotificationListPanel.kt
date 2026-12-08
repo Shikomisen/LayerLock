@@ -57,6 +57,12 @@ internal object NotificationListPanel {
         val scrolling: Boolean,
         val scrollOffset: Float,
         val maxScroll: Float,
+        /**
+         * Pills fixed to the bottom of the column, outside [viewport]: "+ N more", and in its place
+         * "Show less" while the column is a list. Never scrolled or clipped with the rows, so the way
+         * out of a list is always where the way in was.
+         */
+        val pinned: List<Label> = emptyList(),
     ) {
         val slots: List<PanelSlot>
             get() = buildList {
@@ -70,6 +76,8 @@ internal object NotificationListPanel {
                     val target = label.target ?: return@forEach
                     visible(label.bounds)?.let { add(PanelSlot(target, it, scrollColumn)) }
                 }
+                // Last, so a pill wins over a row scrolled up behind it.
+                pinned.forEach { label -> label.target?.let { add(PanelSlot(it, RectF(label.bounds), scrollColumn)) } }
             }
 
         private fun visible(bounds: RectF): RectF? = RectF(bounds).takeIf { it.intersect(viewport) }
@@ -77,7 +85,7 @@ internal object NotificationListPanel {
 
     class Result(val headings: List<Label>, val columns: List<Column>, val metrics: Metrics) {
         val slots: List<PanelSlot> get() = columns.flatMap { it.slots }
-        val isEmpty: Boolean get() = columns.all { it.rows.isEmpty() && it.labels.isEmpty() }
+        val isEmpty: Boolean get() = columns.all { it.rows.isEmpty() && it.labels.isEmpty() && it.pinned.isEmpty() }
     }
 
     /** Every dimension derives from the layer's font size, so the size slider scales the whole list. */
@@ -200,47 +208,70 @@ internal object NotificationListPanel {
         val labels = mutableListOf<Label>()
 
         if (scroll != null) {
-            // Everything, then "Show less"; the column is clipped to its viewport and offset.
+            // Everything, scrolled and clipped above a "Show less" pinned to the bottom.
             var y = viewport.top
             entries.forEach { entry ->
                 val row = buildRow(entry, viewport.left, y, viewport.width(), widgets, timeMillis, interaction, metrics, bodyPaint)
                 rows += row
                 y = row.bounds.bottom + metrics.gap
             }
-            labels += Label("Show less", RectF(viewport.left, y, viewport.right, y + metrics.pill), PanelTarget.Less(index))
-            val contentBottom = y + metrics.pill
-            val maxScroll = (contentBottom - viewport.bottom).coerceAtLeast(0f)
-            val offset = scroll.offset.coerceIn(0f, maxScroll)
-            rows.forEach { it.bounds.offset(0f, -offset) }
-            labels.forEach { it.bounds.offset(0f, -offset) }
-            return Column(index, viewport, rows, labels, scrolling = true, scrollOffset = offset, maxScroll = maxScroll)
+            // Everything fits after all — the group that needed the room was closed, notifications
+            // were cleared — so there is nothing to scroll, and a "Show less" would only be one more
+            // thing to tap. Lay the column out as usual instead.
+            val allFit = rows.isEmpty() || rows.last().bounds.bottom <= viewport.bottom
+            if (!allFit) {
+                // "Show less" takes the exact place "+ N more" had, and the list scrolls in the space
+                // above it. At the end of the list, as it used to be, it stayed out of sight until the
+                // very bottom, so getting out of a long list meant scrolling through all of it.
+                val pill = bottomPill(viewport, metrics)
+                val list = RectF(viewport.left, viewport.top, viewport.right, pill.top - metrics.gap)
+                val maxScroll = (rows.last().bounds.bottom - list.bottom).coerceAtLeast(0f)
+                val offset = scroll.offset.coerceIn(0f, maxScroll)
+                rows.forEach { it.bounds.offset(0f, -offset) }
+                return Column(
+                    index, list, rows, labels,
+                    scrolling = true,
+                    scrollOffset = offset,
+                    maxScroll = maxScroll,
+                    pinned = listOf(Label("Show less", pill, PanelTarget.Less(index))),
+                )
+            }
+            rows.clear()
         }
 
         var y = viewport.top
-        var shown = 0
+        // How many notifications each laid-out row puts on screen, so "+ N more" counts exactly
+        // what isn't. An expanded group's own row counts none: its notifications are listed as rows
+        // of their own underneath it, and whichever of those don't fit are hidden. (Counting the whole
+        // group at its row hid the pill, and with it the only way to scroll, when one big expanded
+        // group filled a column: e.g. 20 relayed iPhone notifications, all from NotiBridge.)
+        val onScreen = mutableListOf<Int>()
         for (entry in entries) {
             val row = buildRow(entry, viewport.left, y, viewport.width(), widgets, timeMillis, interaction, metrics, bodyPaint)
             if (row.bounds.bottom > viewport.bottom) break
             rows += row
+            onScreen += shownBy(entry, interaction.expandedGroupId)
             y = row.bounds.bottom + metrics.gap
-            // Children of an expanded group are already counted in the group row.
-            if (!(entry is Entry.Single && entry.indented)) shown += entry.count
         }
 
-        var hidden = items.size - shown
+        var hidden = items.size - onScreen.sum()
+        val pinned = mutableListOf<Label>()
         if (hidden > 0) {
-            // Make room for "+ N more", dropping rows from the bottom if they are in the way.
-            while (rows.isNotEmpty() && rows.last().bounds.bottom + metrics.gap + metrics.pill > viewport.bottom) {
-                val dropped = rows.removeAt(rows.lastIndex)
-                if (!dropped.indented) hidden += dropped.count
+            // "+ N more" sits at the very bottom of the column, where "Show less" will be once it is
+            // tapped, dropping rows from the bottom if they are in its way.
+            val pill = bottomPill(viewport, metrics)
+            while (rows.isNotEmpty() && rows.last().bounds.bottom + metrics.gap > pill.top) {
+                rows.removeAt(rows.lastIndex)
+                hidden += onScreen.removeAt(onScreen.lastIndex)
             }
-            val top = rows.lastOrNull()?.bounds?.bottom?.plus(metrics.gap) ?: viewport.top
-            if (top + metrics.pill <= viewport.bottom) {
-                labels += Label("+ $hidden more", RectF(viewport.left, top, viewport.right, top + metrics.pill), PanelTarget.More(index))
-            }
+            if (pill.top >= viewport.top) pinned += Label("+ $hidden more", pill, PanelTarget.More(index))
         }
-        return Column(index, viewport, rows, labels, scrolling = false, scrollOffset = 0f, maxScroll = 0f)
+        return Column(index, viewport, rows, labels, scrolling = false, scrollOffset = 0f, maxScroll = 0f, pinned = pinned)
     }
+
+    /** The bottom of a column, where "+ N more" and "Show less" both live. */
+    private fun bottomPill(viewport: RectF, metrics: Metrics): RectF =
+        RectF(viewport.left, viewport.bottom - metrics.pill, viewport.right, viewport.bottom)
 
     private fun buildRow(
         entry: Entry,
@@ -323,6 +354,12 @@ internal object NotificationListPanel {
                 )
             }
         }
+    }
+
+    /** Notifications a row for [entry] shows: a collapsed group all of its own, an expanded one none. */
+    private fun shownBy(entry: Entry, expandedGroupId: String?): Int = when (entry) {
+        is Entry.Single -> 1
+        is Entry.Group -> if (groupTarget(entry.notifications).id == expandedGroupId) 0 else entry.count
     }
 
     private fun rowHeight(contentHeight: Float, metrics: Metrics): Float =
@@ -424,20 +461,24 @@ internal object NotificationListPanel {
             column.rows.forEach { row ->
                 drawRow(canvas, row, interaction, metrics, paints, card, primary, secondary, opacity)
             }
-            column.labels.forEach { label ->
-                paints.card.color = ColorSpec.withAlpha(card, opacity)
-                canvas.drawRoundRect(label.bounds, label.bounds.height() / 2f, label.bounds.height() / 2f, paints.card)
-                canvas.drawText(
-                    label.text,
-                    label.bounds.centerX(),
-                    Panels.baseline(label.bounds.top, label.bounds.height(), paints.pill),
-                    paints.pill,
-                )
-            }
+            column.labels.forEach { drawPill(canvas, it, paints, card, opacity) }
             canvas.restoreToCount(save)
+            // Outside the column's clip: a pinned pill never scrolls away with the rows.
+            column.pinned.forEach { drawPill(canvas, it, paints, card, opacity) }
 
             if (column.scrolling && column.maxScroll > 0f) drawScrollbar(canvas, column, metrics, secondary, opacity)
         }
+    }
+
+    private fun drawPill(canvas: Canvas, label: Label, paints: RowPaints, card: Int, opacity: Float) {
+        paints.card.color = ColorSpec.withAlpha(card, opacity)
+        canvas.drawRoundRect(label.bounds, label.bounds.height() / 2f, label.bounds.height() / 2f, paints.card)
+        canvas.drawText(
+            label.text,
+            label.bounds.centerX(),
+            Panels.baseline(label.bounds.top, label.bounds.height(), paints.pill),
+            paints.pill,
+        )
     }
 
     private class RowPaints(

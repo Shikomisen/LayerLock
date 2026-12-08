@@ -1,5 +1,7 @@
 <resources>
     <string name="notification_listener_label">LayerLock notifications</string>
+    <string name="lock_overlay_label">LayerLock lock scene</string>
+    <string name="lock_overlay_description">Draws your LayerLock scene over Android\'s lock screen. It reads nothing on screen; it only places the scene above the lock screen until you swipe up.</string>
 
     <!--
       Edge to edge with transparent bars: the scene supplies every pixel, including behind the bars.

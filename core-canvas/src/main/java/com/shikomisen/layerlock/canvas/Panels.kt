@@ -91,7 +91,17 @@ sealed interface PanelTarget {
 data class PanelSlot(val target: PanelTarget, val bounds: RectF, val scrollColumn: Int? = null)
 
 /** One notification column opened as a scrollable list. */
-data class PanelScroll(val layerId: String, val column: Int, val offset: Float = 0f)
+data class PanelScroll(
+    val layerId: String,
+    val column: Int,
+    val offset: Float = 0f,
+    /**
+     * The app group whose opening turned this column into a list, when that is how it happened
+     * (see [Panels.openAppGroup]); closing that group closes the list again. Null when the list was
+     * opened with "+ N more", which only "Show less" or a tap elsewhere closes.
+     */
+    val openedForGroup: String? = null,
+)
 
 /**
  * Transient touch state the lock scene feeds back into drawing. Never saved, and empty everywhere
@@ -161,6 +171,58 @@ object Panels {
         (layer as? NotificationListLayer)
             ?.let { NotificationListPanel.layout(it, widgets, timeMillis, interaction).columns.getOrNull(column)?.maxScroll }
             ?: 0f
+
+    /**
+     * [interaction] with app group [groupId] on [layer] opened.
+     *
+     * A group whose notifications then run past the bottom of their column opens that column as a
+     * scrolling list straight away, scrolled so the group's own row is at the top. Without this the
+     * group opened, its notifications ran off the bottom, and only a further tap on "+ N more" made
+     * them reachable — a step that read as the list being broken. A column already scrolling just
+     * shows the group inside the list it has.
+     */
+    fun openAppGroup(
+        layer: Layer,
+        groupId: String,
+        widgets: WidgetSnapshot,
+        timeMillis: Long,
+        interaction: PanelInteraction,
+    ): PanelInteraction {
+        val opened = interaction.copy(expandedGroupId = groupId)
+        if (layer !is NotificationListLayer) return opened
+
+        val column = NotificationListPanel.layout(layer, widgets, timeMillis, opened).columns
+            .firstOrNull { column -> column.rows.any { it.target.id == groupId } }
+            ?: return opened
+
+        val scroll = opened.scroll
+        if (scroll != null && scroll.layerId == layer.id && scroll.column == column.index) {
+            // Already a list. If an earlier group opened it, this group now owns it, so closing this
+            // one closes the list.
+            return if (scroll.openedForGroup != null) opened.copy(scroll = scroll.copy(openedForGroup = groupId)) else opened
+        }
+        if (column.pinned.none { it.target is PanelTarget.More }) return opened // It all fits.
+
+        // As "+ N more" does, a list starts with no single notification expanded — and the group's
+        // row is found again without one, since an expanded row above it would move it down.
+        val listed = opened.copy(expandedId = null)
+        val header = NotificationListPanel.layout(layer, widgets, timeMillis, listed).columns
+            .getOrNull(column.index)
+            ?.let { laidOut -> laidOut.rows.firstOrNull { it.target.id == groupId }?.let { it.bounds.top - laidOut.viewport.top } }
+            ?: 0f
+        // The layout clamps the offset to what the list can actually scroll.
+        return listed.copy(scroll = PanelScroll(layer.id, column.index, offset = header, openedForGroup = groupId))
+    }
+
+    /**
+     * [interaction] with the open app group closed — and, if opening that group is what turned its
+     * column into a list, the list closed with it, so there is no "Show less" left to tap.
+     */
+    fun closeAppGroup(interaction: PanelInteraction): PanelInteraction {
+        val closing = interaction.expandedGroupId
+        val scroll = interaction.scroll?.takeUnless { closing != null && it.openedForGroup == closing }
+        return interaction.copy(expandedGroupId = null, scroll = scroll)
+    }
 
     /** Where a drag at [boxX] on a now-playing panel's progress bar puts playback, 0..1. */
     fun seekFraction(layer: Layer, boxX: Float): Float =
